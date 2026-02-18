@@ -607,6 +607,8 @@ enum Op {
         id: Option<usize>,
     },
     ExpandColumnToAvailableWidth,
+    FitRightWindow,
+    FitLeftWindow,
     ToggleWindowFloating {
         #[proptest(strategy = "proptest::option::of(1..=5usize)")]
         id: Option<usize>,
@@ -1341,6 +1343,8 @@ impl Op {
                 layout.reset_window_height(id.as_ref());
             }
             Op::ExpandColumnToAvailableWidth => layout.expand_column_to_available_width(),
+            Op::FitRightWindow => layout.fit_right_window(),
+            Op::FitLeftWindow => layout.fit_left_window(),
             Op::ToggleWindowFloating { id } => {
                 let id = id.filter(|id| layout.has_window(id));
                 layout.toggle_window_floating(id.as_ref());

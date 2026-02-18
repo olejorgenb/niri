@@ -1254,6 +1254,20 @@ impl<W: LayoutElement> Workspace<W> {
         self.scrolling.expand_column_to_available_width();
     }
 
+    pub fn fit_right_window(&mut self) {
+        if self.floating_is_active.get() {
+            return;
+        }
+        self.scrolling.fit_right_window();
+    }
+
+    pub fn fit_left_window(&mut self) {
+        if self.floating_is_active.get() {
+            return;
+        }
+        self.scrolling.fit_left_window();
+    }
+
     pub fn set_fullscreen(&mut self, window: &W::Id, is_fullscreen: bool) {
         let mut restore_to_floating = false;
         if self.floating.has_window(window) {

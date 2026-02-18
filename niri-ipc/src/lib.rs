@@ -765,6 +765,12 @@ pub enum Action {
     },
     /// Expand the focused column to space not taken up by other fully visible columns.
     ExpandColumnToAvailableWidth {},
+    /// Shrink the column to the right of the focused column so its right edge aligns with the
+    /// viewport right edge.
+    FitRightWindow {},
+    /// Shrink the column to the left of the focused column so its left edge aligns with the
+    /// viewport left edge.
+    FitLeftWindow {},
     /// Switch between keyboard layouts.
     SwitchLayout {
         /// Layout to switch to.

@@ -2045,6 +2045,12 @@ impl State {
             Action::ExpandColumnToAvailableWidth => {
                 self.niri.layout.expand_column_to_available_width();
             }
+            Action::FitRightWindow => {
+                self.niri.layout.fit_right_window();
+            }
+            Action::FitLeftWindow => {
+                self.niri.layout.fit_left_window();
+            }
             Action::ShowHotkeyOverlay => {
                 if self.niri.hotkey_overlay.show() {
                     self.niri.queue_redraw_all();
