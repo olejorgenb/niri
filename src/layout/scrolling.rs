@@ -2821,6 +2821,82 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         self.animate_view_offset_to_column(None, self.active_column_idx, None);
     }
 
+    pub fn fit_right_window(&mut self) {
+        if self.columns.is_empty() {
+            return;
+        }
+        let right_idx = self.active_column_idx + 1;
+        if right_idx >= self.columns.len() {
+            return;
+        }
+
+        let right_col = &self.columns[right_idx];
+        if !right_col.pending_sizing_mode().is_normal() || right_col.is_full_width {
+            return;
+        }
+
+        let view_x = self.target_view_pos();
+        let working_x = self.working_area.loc.x;
+        let working_w = self.working_area.size.w;
+        let gap = self.options.layout.gaps;
+        let viewport_right = view_x + working_x + working_w;
+        let right_col_x = self.column_x(right_idx);
+
+        // Already fits — nothing to do.
+        if right_col_x + self.data[right_idx].width + gap <= viewport_right {
+            return;
+        }
+
+        let extra = self.columns[right_idx].extra_size().w;
+        let new_width = viewport_right - right_col_x - gap - extra;
+        if new_width <= 0. {
+            return;
+        }
+
+        let right_col = &mut self.columns[right_idx];
+        cancel_resize_for_column(&mut self.interactive_resize, right_col);
+        right_col.width = ColumnWidth::Fixed(new_width);
+        right_col.preset_width_idx = None;
+        right_col.is_full_width = false;
+        right_col.update_tile_sizes(true);
+    }
+
+    pub fn fit_left_window(&mut self) {
+        if self.columns.is_empty() || self.active_column_idx == 0 {
+            return;
+        }
+        let left_idx = self.active_column_idx - 1;
+
+        let left_col = &self.columns[left_idx];
+        if !left_col.pending_sizing_mode().is_normal() || left_col.is_full_width {
+            return;
+        }
+
+        let view_x = self.target_view_pos();
+        let working_x = self.working_area.loc.x;
+        let gap = self.options.layout.gaps;
+        let left_col_x = self.column_x(left_idx);
+
+        // Already fits — nothing to do.
+        if left_col_x >= view_x + working_x + gap {
+            return;
+        }
+
+        let active_col_x = self.column_x(self.active_column_idx);
+        let extra = self.columns[left_idx].extra_size().w;
+        let new_width = active_col_x - view_x - working_x - 2. * gap - extra;
+        if new_width <= 0. {
+            return;
+        }
+
+        let left_col = &mut self.columns[left_idx];
+        cancel_resize_for_column(&mut self.interactive_resize, left_col);
+        left_col.width = ColumnWidth::Fixed(new_width);
+        left_col.preset_width_idx = None;
+        left_col.is_full_width = false;
+        left_col.update_tile_sizes(true);
+    }
+
     pub fn set_fullscreen(&mut self, window: &W::Id, is_fullscreen: bool) -> bool {
         let mut col_idx = self
             .columns
