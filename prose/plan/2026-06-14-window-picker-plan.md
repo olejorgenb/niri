@@ -2,6 +2,31 @@
 
 Status: **proposed** (piri soft-fork feature). Pinned against niri `5d71d965` (piri branch).
 
+## Context for a fresh session
+
+- **piri** is our soft-fork of [niri](https://github.com/niri-wm/niri) (a
+  scrollable-tiling Wayland compositor in Rust). The fork lives on the `piri`
+  branch and is **re-merged with upstream regularly**, so the guiding constraint
+  throughout this plan is: **prefer additive changes** (new modules, enum
+  variants, struct fields, match arms) over edits to existing functions, to keep
+  merge conflicts minimal. See `## Soft-fork posture` below and the sibling
+  `prose/doc/niri/limitations.md` for the broader fork context. Repo conventions
+  (architecture, build/test) are in `AGENT.md` at the repo root.
+- **Line numbers in this doc are anchors pinned to `5d71d965` and will drift.**
+  Treat every `file:line` as "find this symbol near here" — **grep by the named
+  symbol** (`pick_window`, `WindowMruUi`, `KeyboardFocus::Mru`, `close_mru`,
+  `Request::PickWindow`, …) rather than trusting the number.
+- **Build/test**: `cargo build`; `cargo test --all --exclude niri-visual-tests`;
+  `cargo clippy --all --all-targets`; `cargo fmt --all` (nightly). MSRV 1.85.
+- **Reference round-trip to mirror**: the existing `niri msg pick-window`
+  (interactive pick → prints the chosen window). Our M1 goal is the same shape
+  for `niri msg pick-windows`. Study `Request::PickWindow` end-to-end first
+  (`niri-ipc` type → `src/ipc/server.rs` handler → `src/ipc/client.rs` CLI →
+  `src/input/pick_window_grab.rs`) — `PickWindows` is its multi-select
+  generalization.
+- **Window ids**: the IPC `u64` is a `MappedId`; resolve to/from windows the same
+  way the `PickWindow` handler does (`MappedId::get()` ↔ `u64`).
+
 ## Goal
 
 Give external tools an IPC primitive to pop up an interactive, in-compositor
