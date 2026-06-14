@@ -83,6 +83,21 @@ pub enum Request {
     FocusedWindow,
     /// Request picking a window and get its information.
     PickWindow,
+    /// Request picking one or more windows from an in-compositor picker.
+    ///
+    /// Niri pops up an interactive picker showing live thumbnails for the requested windows and
+    /// returns the id(s) selected by the user. Pixels never leave the compositor; the caller only
+    /// learns which ids were picked (ids it could already enumerate via [`Request::Windows`]).
+    PickWindows {
+        /// Candidate windows, in the order to display them. Unknown ids are skipped.
+        windows: Vec<u64>,
+        /// Whether the user can select a single window or several.
+        select_mode: PickSelectMode,
+        /// Optional per-window decoration, keyed by window id.
+        ///
+        /// Callers only need to include entries for windows they want to annotate.
+        decorations: HashMap<u64, PickWindowDecoration>,
+    },
     /// Request picking a color from the screen.
     PickColor,
     /// Perform an action.
@@ -157,6 +172,11 @@ pub enum Response {
     FocusedWindow(Option<Window>),
     /// Information about the picked window.
     PickedWindow(Option<Window>),
+    /// Ids of the windows picked from the in-compositor picker, in selection order.
+    ///
+    /// Empty if the user confirmed without selecting anything. A cancelled pick surfaces as
+    /// `Reply::Err` instead, mirroring [`Response::PickedWindow`]'s error path.
+    PickedWindows(Vec<u64>),
     /// Information about the picked color.
     PickedColor(Option<PickedColor>),
     /// Output configuration change result.
@@ -181,6 +201,28 @@ pub struct Overview {
 pub struct PickedColor {
     /// Color values as red, green, blue, each ranging from 0.0 to 1.0.
     pub rgb: [f64; 3],
+}
+
+/// Selection mode for [`Request::PickWindows`].
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "clap", derive(clap::ValueEnum))]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub enum PickSelectMode {
+    /// Pick exactly one window. Confirming on a window returns it immediately.
+    #[default]
+    Single,
+    /// Pick any number of windows. The user toggles a selection and confirms it explicitly.
+    Multi,
+}
+
+/// Per-window decoration for the in-compositor window picker.
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct PickWindowDecoration {
+    /// Text to show under the thumbnail instead of the window title.
+    pub label: Option<String>,
+    /// Color of a strip painted along the bottom of the thumbnail, as RGBA bytes.
+    pub color: Option<[u8; 4]>,
 }
 
 /// Actions that niri can perform.
