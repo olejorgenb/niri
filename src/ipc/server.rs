@@ -369,6 +369,20 @@ async fn process(ctx: &ClientCtx, request: Request) -> Reply {
             });
             Response::PickedWindow(window)
         }
+        Request::PickWindows {
+            windows,
+            select_mode,
+            decorations,
+        } => {
+            let (tx, rx) = async_channel::bounded(1);
+            ctx.event_loop.insert_idle(move |state| {
+                state.open_window_picker(windows, select_mode, decorations, tx);
+            });
+            let result = rx.recv().await;
+            let ids = result.map_err(|_| String::from("error getting picked windows"))?;
+            let ids = ids.ok_or_else(|| String::from("window pick cancelled"))?;
+            Response::PickedWindows(ids.iter().map(|id| id.get()).collect())
+        }
         Request::PickColor => {
             let (tx, rx) = async_channel::bounded(1);
             ctx.event_loop.insert_idle(move |state| {

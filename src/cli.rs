@@ -77,6 +77,15 @@ pub enum Msg {
     FocusedWindow,
     /// Pick a window with the mouse and print information about it.
     PickWindow,
+    /// Pick one or more windows from an in-compositor picker and print their ids.
+    PickWindows {
+        /// Window ids to show in the picker, in order. Unknown ids are skipped.
+        #[arg(required = true)]
+        ids: Vec<u64>,
+        /// Whether to allow selecting a single window or several.
+        #[arg(long, value_enum, default_value_t = niri_ipc::PickSelectMode::Single)]
+        select_mode: niri_ipc::PickSelectMode,
+    },
     /// Pick a color from the screen with the mouse.
     PickColor,
     /// Perform an action.

@@ -479,6 +479,29 @@ impl State {
                     return FilterResult::Intercept(None);
                 }
 
+                // The IPC-driven window picker is modal and owns all keyboard input while open.
+                if this.niri.window_picker_ui.is_open() {
+                    if pressed {
+                        if let Some(raw) = raw {
+                            this.handle_window_picker_key(raw);
+                        }
+                        // Suppress so the matching release is intercepted too (even if this key
+                        // just closed the picker).
+                        this.niri.suppressed_keys.insert(key_code);
+                        return FilterResult::Intercept(None);
+                    }
+
+                    // On release, only intercept keys whose press we suppressed. Keys pressed
+                    // before the picker opened (e.g. the Enter that launched it) must have their
+                    // release forwarded, otherwise the client's pressed-key state desyncs and it
+                    // keeps repeating the key.
+                    if this.niri.suppressed_keys.remove(&key_code) {
+                        return FilterResult::Intercept(None);
+                    } else {
+                        return FilterResult::Forward;
+                    }
+                }
+
                 // Check if all modifiers were released while the MRU UI was open. If so, close the
                 // UI (which will also transfer the focus to the current MRU UI selection).
                 if this.niri.window_mru_ui.is_open() && !pressed && modifiers.is_empty() {
@@ -612,6 +635,42 @@ impl State {
 
         self.niri.pointer_visibility = PointerVisibility::Hidden;
         self.niri.queue_redraw_all();
+    }
+
+    /// Handles a key press while the IPC-driven window picker is open.
+    ///
+    /// Keybindings are fixed for v1 (arrows / `h` / `l` / `Home` / `End` / `Space` / `Enter` /
+    /// `Esc`); honoring config binds is a later option.
+    fn handle_window_picker_key(&mut self, keysym: Keysym) {
+        match keysym {
+            Keysym::Escape => self.niri.cancel_window_picker(),
+            Keysym::Return => self.niri.close_window_picker(true),
+            Keysym::space => {
+                if self.niri.window_picker_ui.mode() == Some(niri_ipc::PickSelectMode::Multi) {
+                    self.niri.window_picker_ui.toggle_current();
+                    self.niri.queue_redraw_window_picker_output();
+                } else {
+                    self.niri.close_window_picker(true);
+                }
+            }
+            Keysym::Left | Keysym::h => {
+                self.niri.window_picker_ui.move_left();
+                self.niri.queue_redraw_window_picker_output();
+            }
+            Keysym::Right | Keysym::l => {
+                self.niri.window_picker_ui.move_right();
+                self.niri.queue_redraw_window_picker_output();
+            }
+            Keysym::Home => {
+                self.niri.window_picker_ui.first();
+                self.niri.queue_redraw_window_picker_output();
+            }
+            Keysym::End => {
+                self.niri.window_picker_ui.last();
+                self.niri.queue_redraw_window_picker_output();
+            }
+            _ => {}
+        }
     }
 
     pub fn handle_bind(&mut self, bind: Bind) {
@@ -1423,10 +1482,16 @@ impl State {
                 self.niri.queue_redraw_all();
             }
             Action::MoveColumnToIndexById { window_id, new_idx } => {
-                let window = self.niri.layout.windows().find(|(_, m)| m.id().get() == window_id);
+                let window = self
+                    .niri
+                    .layout
+                    .windows()
+                    .find(|(_, m)| m.id().get() == window_id);
                 let window = window.map(|(_, m)| m.window.clone());
                 if let Some(window) = window {
-                    self.niri.layout.move_column_to_index_by_id(&window, new_idx);
+                    self.niri
+                        .layout
+                        .move_column_to_index_by_id(&window, new_idx);
                     // Focus is intentionally left unchanged, so no cursor warp.
                     // FIXME: granular
                     self.niri.queue_redraw_all();
@@ -2557,6 +2622,14 @@ impl State {
             }
         }
 
+        if let Some(picker_output) = self.niri.window_picker_ui.output() {
+            if let Some((output, pos_within_output)) = self.niri.output_under(new_pos) {
+                if picker_output == output {
+                    self.niri.window_picker_ui.pointer_motion(pos_within_output);
+                }
+            }
+        }
+
         let under = self.niri.contents_under(new_pos);
 
         // Handle confined pointer.
@@ -2694,6 +2767,14 @@ impl State {
             }
         }
 
+        if let Some(picker_output) = self.niri.window_picker_ui.output() {
+            if let Some((output, pos_within_output)) = self.niri.output_under(pos) {
+                if picker_output == output {
+                    self.niri.window_picker_ui.pointer_motion(pos_within_output);
+                }
+            }
+        }
+
         let under = self.niri.contents_under(pos);
 
         self.niri.handle_focus_follows_mouse(&under);
@@ -2768,6 +2849,42 @@ impl State {
         }
 
         if ButtonState::Pressed == button_state {
+            // The IPC-driven window picker owns pointer clicks while open.
+            if self.niri.window_picker_ui.is_open() {
+                let location = pointer.current_location();
+                let under = self.niri.output_under(location);
+                let pos_on_picker = match (under, self.niri.window_picker_ui.output()) {
+                    (Some((output, pos)), Some(picker_output)) if output == picker_output => {
+                        Some(pos)
+                    }
+                    _ => None,
+                };
+
+                match (button, pos_on_picker) {
+                    (Some(MouseButton::Left), Some(pos)) => {
+                        let idx = self.niri.window_picker_ui.pointer_motion(pos);
+                        if idx.is_some() {
+                            if self.niri.window_picker_ui.mode()
+                                == Some(niri_ipc::PickSelectMode::Multi)
+                            {
+                                self.niri.window_picker_ui.toggle_current();
+                                self.niri.queue_redraw_window_picker_output();
+                            } else {
+                                self.niri.close_window_picker(true);
+                            }
+                        } else {
+                            // Left-click outside any tile cancels.
+                            self.niri.cancel_window_picker();
+                        }
+                    }
+                    // Right-click (or any click off the picker output) cancels.
+                    _ => self.niri.cancel_window_picker(),
+                }
+
+                self.niri.suppressed_buttons.insert(button_code);
+                return;
+            }
+
             let mods = self.niri.seat.get_keyboard().unwrap().modifier_state();
             let modifiers = modifiers_from_state(mods);
 
@@ -3547,6 +3664,14 @@ impl State {
             if let Some((output, pos_within_output)) = self.niri.output_under(pos) {
                 if mru_output == output {
                     self.niri.window_mru_ui.pointer_motion(pos_within_output);
+                }
+            }
+        }
+
+        if let Some(picker_output) = self.niri.window_picker_ui.output() {
+            if let Some((output, pos_within_output)) = self.niri.output_under(pos) {
+                if picker_output == output {
+                    self.niri.window_picker_ui.pointer_motion(pos_within_output);
                 }
             }
         }

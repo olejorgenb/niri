@@ -1,0 +1,910 @@
+//! In-compositor window picker driven over IPC (`Request::PickWindows`).
+//!
+//! This is the non-MRU sibling of [`crate::ui::mru`]: instead of cycling windows in
+//! most-recently-used order behind a held modifier, it shows an explicit, caller-supplied list of
+//! windows as a horizontal strip of live thumbnails and lets the user pick one (single mode) or
+//! several (multi mode). The result is returned to the IPC caller as a list of window ids.
+//!
+//! The rendering approach mirrors `mru.rs` (live `LayoutElementRenderElement` thumbnails, clipped
+//! to geometry, with title textures and selection borders), but the interaction model is different:
+//! there is an independent *cursor* (the highlighted tile) and *selection* (the chosen set), and
+//! the window list is fixed in caller order rather than sorted by focus timestamp.
+
+use std::cell::RefCell;
+use std::cmp::min;
+use std::collections::HashMap;
+use std::mem;
+
+use anyhow::ensure;
+use niri_config::{Color, Config, CornerRadius, GradientInterpolation};
+use niri_ipc::PickSelectMode;
+use pango::FontDescription;
+use pangocairo::cairo::{self, ImageSurface};
+use smithay::backend::allocator::Fourcc;
+use smithay::backend::renderer::element::utils::{
+    Relocate, RelocateRenderElement, RescaleRenderElement,
+};
+use smithay::backend::renderer::element::Kind;
+use smithay::backend::renderer::gles::{GlesRenderer, GlesTexture};
+use smithay::backend::renderer::Color32F;
+use smithay::output::Output;
+use smithay::utils::{Logical, Point, Rectangle, Scale, Size, Transform};
+
+use crate::animation::{Animation, Clock};
+use crate::layout::focus_ring::{FocusRing, FocusRingRenderElement};
+use crate::layout::{LayoutElement as _, LayoutElementRenderElement};
+use crate::niri::Niri;
+use crate::niri_render_elements;
+use crate::render_helpers::border::BorderRenderElement;
+use crate::render_helpers::clipped_surface::ClippedSurfaceRenderElement;
+use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
+use crate::render_helpers::renderer::NiriRenderer;
+use crate::render_helpers::solid_color::{SolidColorBuffer, SolidColorRenderElement};
+use crate::render_helpers::texture::{TextureBuffer, TextureRenderElement};
+use crate::render_helpers::RenderCtx;
+use crate::utils::{
+    output_size, round_logical_in_physical, to_physical_precise_round, with_toplevel_role,
+};
+use crate::window::mapped::MappedId;
+
+/// Windows up to this size don't get scaled further down.
+const PREVIEW_MIN_SIZE: f64 = 16.;
+
+/// Largest preview height, in logical pixels.
+const MAX_PREVIEW_HEIGHT: f64 = 480.;
+
+/// Largest fraction of the output a preview may take up.
+const MAX_PREVIEW_SCALE: f64 = 0.5;
+
+/// Border width on the cursor (highlighted) thumbnail.
+const CURSOR_BORDER: f64 = 4.;
+
+/// Padding between the preview and its highlight.
+const PADDING: f64 = 16.;
+
+/// Gap from the window preview to the window title.
+const TITLE_GAP: f64 = 14.;
+
+/// Gap between thumbnails.
+const GAP: f64 = 24.;
+
+/// How much of the next window will always peek from the side of the screen.
+const STRUT: f64 = 192.;
+
+/// Height of the caller-supplied color strip drawn along the bottom of a thumbnail.
+const COLOR_STRIP_HEIGHT: f64 = 12.;
+
+/// Backdrop color behind the previews.
+const BACKDROP_COLOR: Color32F = Color32F::new(0., 0., 0., 0.85);
+
+/// Color of the cursor (highlight) border.
+const CURSOR_COLOR: Color = Color::new_unpremul(1., 1., 1., 1.);
+
+/// Translucent fill drawn behind selected (chosen) thumbnails in multi mode.
+const SELECTED_FILL_COLOR: Color = Color::new_unpremul(0.3, 0.6, 1., 0.5);
+
+/// Font used to render the window titles / labels.
+const FONT: &str = "sans 14px";
+
+type PickerTexture = TextureBuffer<GlesTexture>;
+
+niri_render_elements! {
+    PickerThumbnailRenderElement<R> => {
+        LayoutElement = LayoutElementRenderElement<R>,
+        ClippedSurface = ClippedSurfaceRenderElement<R>,
+        Border = BorderRenderElement,
+    }
+}
+
+niri_render_elements! {
+    WindowPickerUiRenderElement<R> => {
+        SolidColor = SolidColorRenderElement,
+        TextureElement = PrimaryGpuTextureRenderElement,
+        FocusRing = FocusRingRenderElement,
+        Thumbnail = RelocateRenderElement<RescaleRenderElement<PickerThumbnailRenderElement<R>>>,
+    }
+}
+
+/// Caller-provided description of a window to show in the picker.
+pub struct PickerInit {
+    pub id: MappedId,
+    pub size: Size<i32, Logical>,
+    pub label: Option<String>,
+    pub color: Option<[u8; 4]>,
+}
+
+pub struct WindowPickerUi {
+    state: UiState,
+    config: std::rc::Rc<RefCell<Config>>,
+}
+
+enum UiState {
+    Closed,
+    Open(Box<WindowPicker>),
+}
+
+/// State of an opened window picker.
+struct WindowPicker {
+    /// Windows to display, in caller order.
+    items: Vec<PickerItem>,
+
+    /// Index of the highlighted item (keyboard focus). Always valid while open.
+    cursor: usize,
+
+    /// Toggled (chosen) ids, in selection order. Only used in multi mode.
+    selected: Vec<MappedId>,
+
+    /// Single- or multi-select.
+    mode: PickSelectMode,
+
+    /// Output the picker is shown on.
+    output: Output,
+
+    /// View position relative to the leftmost thumbnail.
+    view_pos: ViewPos,
+
+    /// If true, don't auto-pan the cursor into view. Set on pointer motion.
+    freeze_view: bool,
+
+    /// Animation clock.
+    clock: Clock,
+
+    /// Current config.
+    config: std::rc::Rc<RefCell<Config>>,
+
+    /// Backdrop buffers for each output.
+    backdrop_buffers: RefCell<HashMap<Output, SolidColorBuffer>>,
+}
+
+struct PickerItem {
+    id: MappedId,
+
+    /// Caller-supplied label; falls back to the window title when `None`.
+    label: Option<String>,
+
+    /// Caller-supplied color strip, as RGBA bytes.
+    color: Option<[u8; 4]>,
+
+    /// Cached size of the window (captured at open time).
+    size: Size<i32, Logical>,
+
+    title_texture: RefCell<TitleTexture>,
+    color_strip: RefCell<SolidColorBuffer>,
+    /// Translucent fill drawn when this item is selected (multi mode).
+    fill: RefCell<FocusRing>,
+    /// Border drawn when this item is the cursor.
+    border: RefCell<FocusRing>,
+}
+
+#[derive(Debug)]
+enum ViewPos {
+    Static(f64),
+    Animation(Animation),
+}
+
+/// Cached title/label texture.
+#[derive(Debug, Default)]
+struct TitleTexture {
+    title: String,
+    scale: f64,
+    texture: Option<Option<PickerTexture>>,
+}
+
+impl WindowPickerUi {
+    pub fn new(config: std::rc::Rc<RefCell<Config>>) -> Self {
+        Self {
+            state: UiState::Closed,
+            config,
+        }
+    }
+
+    pub fn is_open(&self) -> bool {
+        matches!(self.state, UiState::Open(_))
+    }
+
+    pub fn open(
+        &mut self,
+        clock: Clock,
+        output: Output,
+        items: Vec<PickerInit>,
+        mode: PickSelectMode,
+    ) {
+        let items = items.into_iter().map(PickerItem::new).collect::<Vec<_>>();
+
+        let mut picker = WindowPicker {
+            items,
+            cursor: 0,
+            selected: Vec::new(),
+            mode,
+            output,
+            view_pos: ViewPos::Static(0.),
+            freeze_view: false,
+            clock,
+            config: self.config.clone(),
+            backdrop_buffers: Default::default(),
+        };
+        picker.view_pos = ViewPos::Static(picker.compute_view_pos());
+
+        self.state = UiState::Open(Box::new(picker));
+    }
+
+    /// Closes the picker, returning the result to send to the IPC caller.
+    ///
+    /// `None` means cancelled (the caller sees an error); `Some(ids)` is the confirmed selection
+    /// (possibly empty in multi mode).
+    pub fn close(&mut self, confirm: bool) -> Option<Vec<MappedId>> {
+        let UiState::Open(picker) = mem::replace(&mut self.state, UiState::Closed) else {
+            return None;
+        };
+
+        if !confirm {
+            return None;
+        }
+
+        let ids = match picker.mode {
+            PickSelectMode::Single => picker
+                .items
+                .get(picker.cursor)
+                .map(|it| vec![it.id])
+                .unwrap_or_default(),
+            PickSelectMode::Multi => picker.selected,
+        };
+        Some(ids)
+    }
+
+    pub fn move_left(&mut self) {
+        let UiState::Open(picker) = &mut self.state else {
+            return;
+        };
+        picker.freeze_view = false;
+        if picker.cursor == 0 {
+            picker.cursor = picker.items.len() - 1;
+        } else {
+            picker.cursor -= 1;
+        }
+    }
+
+    pub fn move_right(&mut self) {
+        let UiState::Open(picker) = &mut self.state else {
+            return;
+        };
+        picker.freeze_view = false;
+        picker.cursor = (picker.cursor + 1) % picker.items.len();
+    }
+
+    pub fn first(&mut self) {
+        let UiState::Open(picker) = &mut self.state else {
+            return;
+        };
+        picker.freeze_view = false;
+        picker.cursor = 0;
+    }
+
+    pub fn last(&mut self) {
+        let UiState::Open(picker) = &mut self.state else {
+            return;
+        };
+        picker.freeze_view = false;
+        picker.cursor = picker.items.len() - 1;
+    }
+
+    /// Toggles the cursor item in/out of the selection (multi mode).
+    pub fn toggle_current(&mut self) {
+        let UiState::Open(picker) = &mut self.state else {
+            return;
+        };
+        if picker.mode != PickSelectMode::Multi {
+            return;
+        }
+        let id = picker.items[picker.cursor].id;
+        if let Some(pos) = picker.selected.iter().position(|x| *x == id) {
+            picker.selected.remove(pos);
+        } else {
+            picker.selected.push(id);
+        }
+    }
+
+    /// Moves the cursor to the item under the pointer, if any. Returns its index.
+    ///
+    /// Freezes auto-panning so the strip doesn't jump around under the pointer.
+    pub fn pointer_motion(&mut self, pos: Point<f64, Logical>) -> Option<usize> {
+        let UiState::Open(picker) = &mut self.state else {
+            return None;
+        };
+        picker.freeze_view = true;
+        let idx = picker.item_under(pos);
+        if let Some(idx) = idx {
+            picker.cursor = idx;
+        }
+        idx
+    }
+
+    /// Drops a window from the picker. Returns `true` if the picker is now empty.
+    pub fn remove_window(&mut self, id: MappedId) -> bool {
+        let UiState::Open(picker) = &mut self.state else {
+            return false;
+        };
+        picker.remove_window(id)
+    }
+
+    pub fn mode(&self) -> Option<PickSelectMode> {
+        match &self.state {
+            UiState::Open(picker) => Some(picker.mode),
+            UiState::Closed => None,
+        }
+    }
+
+    pub fn output(&self) -> Option<&Output> {
+        match &self.state {
+            UiState::Open(picker) => Some(&picker.output),
+            UiState::Closed => None,
+        }
+    }
+
+    pub fn advance_animations(&mut self) {
+        let UiState::Open(picker) = &mut self.state else {
+            return;
+        };
+        picker.advance_animations();
+    }
+
+    pub fn are_animations_ongoing(&self) -> bool {
+        match &self.state {
+            UiState::Open(picker) => picker.view_pos.are_animations_ongoing(),
+            UiState::Closed => false,
+        }
+    }
+
+    pub fn render_output<R: NiriRenderer>(
+        &self,
+        niri: &Niri,
+        output: &Output,
+        mut ctx: RenderCtx<R>,
+        push: &mut dyn FnMut(WindowPickerUiRenderElement<R>),
+    ) {
+        let UiState::Open(picker) = &self.state else {
+            return;
+        };
+
+        let _span = tracy_client::span!("WindowPickerUi::render_output");
+
+        // Backdrop above the desktop view to contrast the thumbnails. Drawn on every output.
+        let mut buffers = picker.backdrop_buffers.borrow_mut();
+        let buffer = buffers.entry(output.clone()).or_default();
+        buffer.resize(output_size(output));
+        buffer.set_color(BACKDROP_COLOR);
+
+        if *output == picker.output {
+            picker.render(niri, ctx.r(), push);
+        }
+
+        push(WindowPickerUiRenderElement::SolidColor(
+            SolidColorRenderElement::from_buffer(buffer, Point::new(0., 0.), 1., Kind::Unspecified),
+        ));
+    }
+}
+
+impl ViewPos {
+    fn current(&self) -> f64 {
+        match self {
+            ViewPos::Static(pos) => *pos,
+            ViewPos::Animation(anim) => anim.value(),
+        }
+    }
+
+    fn target(&self) -> f64 {
+        match self {
+            ViewPos::Static(pos) => *pos,
+            ViewPos::Animation(anim) => anim.to(),
+        }
+    }
+
+    fn are_animations_ongoing(&self) -> bool {
+        matches!(self, ViewPos::Animation(_))
+    }
+
+    fn advance_animations(&mut self) {
+        if let ViewPos::Animation(anim) = self {
+            if anim.is_done() {
+                *self = ViewPos::Static(anim.to());
+            }
+        }
+    }
+
+    fn animate_from_with_config(
+        &mut self,
+        from: f64,
+        config: niri_config::Animation,
+        clock: Clock,
+    ) {
+        let anim = Animation::new(clock, self.current() + from, self.target(), 0., config);
+        *self = ViewPos::Animation(anim);
+    }
+
+    fn offset(&mut self, delta: f64) {
+        match self {
+            ViewPos::Static(pos) => *pos += delta,
+            ViewPos::Animation(anim) => anim.offset(delta),
+        }
+    }
+}
+
+impl PickerItem {
+    fn new(init: PickerInit) -> Self {
+        let fill = FocusRing::new(niri_config::FocusRing {
+            off: false,
+            width: 0.,
+            active_color: SELECTED_FILL_COLOR,
+            active_gradient: None,
+            ..Default::default()
+        });
+        let border = FocusRing::new(niri_config::FocusRing {
+            off: false,
+            active_color: CURSOR_COLOR,
+            active_gradient: None,
+            ..Default::default()
+        });
+
+        Self {
+            id: init.id,
+            label: init.label,
+            color: init.color,
+            size: init.size,
+            title_texture: Default::default(),
+            color_strip: RefCell::new(SolidColorBuffer::default()),
+            fill: RefCell::new(fill),
+            border: RefCell::new(border),
+        }
+    }
+
+    fn preview_size(&self, output_size: Size<f64, Logical>, scale: f64) -> Size<f64, Logical> {
+        let max_height = f64::min(MAX_PREVIEW_HEIGHT, output_size.h * MAX_PREVIEW_SCALE);
+        let output_ratio = output_size.w / output_size.h;
+        let max_width = max_height * output_ratio;
+
+        let size = self.size.to_f64();
+        let min_scale = f64::min(1., PREVIEW_MIN_SIZE / f64::max(size.w, size.h));
+
+        let thumb_scale = f64::min(max_width / size.w, max_height / size.h);
+        let thumb_scale = f64::min(MAX_PREVIEW_SCALE, thumb_scale);
+        let thumb_scale = f64::max(min_scale, thumb_scale);
+        let size = size.upscale(thumb_scale);
+
+        // Round to physical pixels.
+        size.to_physical_precise_round(scale).to_logical(scale)
+    }
+
+    fn label_texture(
+        &self,
+        renderer: &mut GlesRenderer,
+        mapped: &crate::window::Mapped,
+        scale: f64,
+    ) -> Option<PickerTexture> {
+        let text = match &self.label {
+            Some(label) => Some(label.clone()),
+            None => with_toplevel_role(mapped.toplevel(), |role| role.title.clone()),
+        };
+        let text = text?;
+        if text.is_empty() {
+            return None;
+        }
+        self.title_texture.borrow_mut().get(renderer, &text, scale)
+    }
+}
+
+impl WindowPicker {
+    fn advance_animations(&mut self) {
+        self.view_pos.advance_animations();
+
+        if !self.freeze_view {
+            let new_view_pos = self.compute_view_pos();
+            let delta = new_view_pos - self.view_pos.target();
+            let pixel = 1. / self.output.current_scale().fractional_scale();
+            if delta.abs() > pixel {
+                let config = self.config.borrow().animations.window_movement.0;
+                self.view_pos
+                    .animate_from_with_config(-delta, config, self.clock.clone());
+            }
+            self.view_pos.offset(delta);
+        }
+    }
+
+    fn gap(&self, scale: f64) -> f64 {
+        let round = |logical: f64| round_logical_in_physical(scale, logical);
+        let padding = round(PADDING) + round(CURSOR_BORDER);
+        padding + round(GAP) + padding
+    }
+
+    /// Thumbnail geometries in absolute strip coordinates (before applying the view position).
+    fn thumbnails(&self) -> impl Iterator<Item = (&PickerItem, Rectangle<f64, Logical>)> {
+        let output_size = output_size(&self.output);
+        let scale = self.output.current_scale().fractional_scale();
+        let round = move |logical: f64| round_logical_in_physical(scale, logical);
+        let gap = self.gap(scale);
+
+        let mut x = 0.;
+        self.items.iter().map(move |item| {
+            let size = item.preview_size(output_size, scale);
+            let y = round((output_size.h - size.h) / 2.);
+
+            let loc = Point::new(x, y);
+            x += size.w + gap;
+
+            (item, Rectangle::new(loc, size))
+        })
+    }
+
+    fn thumbnails_in_view(
+        &self,
+    ) -> impl Iterator<Item = (usize, &PickerItem, Rectangle<f64, Logical>)> {
+        let output_size = output_size(&self.output);
+        let scale = self.output.current_scale().fractional_scale();
+        let round = move |logical: f64| round_logical_in_physical(scale, logical);
+        let view_pos = round(self.view_pos.current());
+
+        self.thumbnails()
+            .enumerate()
+            .filter_map(move |(idx, (item, mut geo))| {
+                geo.loc.x -= view_pos;
+                if geo.loc.x + geo.size.w < 0. || output_size.w < geo.loc.x {
+                    return None;
+                }
+                Some((idx, item, geo))
+            })
+    }
+
+    fn compute_view_pos(&self) -> f64 {
+        let output_size = output_size(&self.output);
+
+        let working_x = STRUT + GAP;
+        let working_width = (output_size.w - working_x * 2.).max(0.);
+
+        let mut cursor_geo = Rectangle::default();
+        let mut strip_width = 0.;
+        for (idx, (_, geo)) in self.thumbnails().enumerate() {
+            if idx == self.cursor {
+                cursor_geo = geo;
+            }
+            strip_width = geo.loc.x + geo.size.w;
+        }
+
+        // If the whole strip fits on screen, center it.
+        if strip_width <= working_width {
+            return -(output_size.w - strip_width) / 2.;
+        }
+
+        compute_view_offset(
+            self.view_pos.target() + working_x,
+            working_width,
+            cursor_geo.loc.x,
+            cursor_geo.size.w,
+        ) + cursor_geo.loc.x
+            - working_x
+    }
+
+    fn render<R: NiriRenderer>(
+        &self,
+        niri: &Niri,
+        mut ctx: RenderCtx<R>,
+        push: &mut dyn FnMut(WindowPickerUiRenderElement<R>),
+    ) {
+        let scale = self.output.current_scale().fractional_scale();
+
+        for (idx, item, geo) in self.thumbnails_in_view() {
+            let id = item.id;
+            let Some((_, mapped)) = niri.layout.windows().find(|(_, m)| m.id() == id) else {
+                error!("window in the picker must be present in the layout");
+                continue;
+            };
+
+            let is_cursor = idx == self.cursor;
+            let is_selected = self.selected.contains(&id);
+            item.render(ctx.r(), mapped, geo, scale, is_cursor, is_selected, push);
+        }
+    }
+
+    fn item_under(&self, pos: Point<f64, Logical>) -> Option<usize> {
+        let scale = self.output.current_scale().fractional_scale();
+        let round = move |logical: f64| round_logical_in_physical(scale, logical);
+        let padding = round(PADDING) + round(CURSOR_BORDER);
+        let padding = Point::new(padding, padding);
+
+        for (idx, _item, mut geo) in self.thumbnails_in_view() {
+            geo.loc -= padding;
+            geo.size += padding.to_size().upscale(2.);
+            if geo.contains(pos) {
+                return Some(idx);
+            }
+        }
+        None
+    }
+
+    fn remove_window(&mut self, id: MappedId) -> bool {
+        let Some(idx) = self.items.iter().position(|it| it.id == id) else {
+            return false;
+        };
+
+        self.items.remove(idx);
+        self.selected.retain(|x| *x != id);
+
+        if self.items.is_empty() {
+            return true;
+        }
+
+        // Keep the cursor pointing at a valid item.
+        if idx < self.cursor || (idx == self.cursor && self.cursor == self.items.len()) {
+            self.cursor -= 1;
+        }
+        false
+    }
+}
+
+impl PickerItem {
+    #[allow(clippy::too_many_arguments)]
+    fn render<R: NiriRenderer>(
+        &self,
+        mut ctx: RenderCtx<R>,
+        mapped: &crate::window::Mapped,
+        preview_geo: Rectangle<f64, Logical>,
+        scale: f64,
+        is_cursor: bool,
+        is_selected: bool,
+        push: &mut dyn FnMut(WindowPickerUiRenderElement<R>),
+    ) {
+        let _span = tracy_client::span!("PickerItem::render");
+
+        let round = move |logical: f64| round_logical_in_physical(scale, logical);
+        let padding = round(PADDING);
+        let title_gap = round(TITLE_GAP);
+
+        let s = Scale::from(scale);
+
+        // Clip thumbnails to their geometry.
+        let radius = if mapped.sizing_mode().is_normal() {
+            mapped.geometry_corner_radius()
+        } else {
+            CornerRadius::default()
+        };
+
+        let has_border_shader = BorderRenderElement::has_shader(ctx.renderer);
+        let clip_shader = ClippedSurfaceRenderElement::shader(ctx.renderer).cloned();
+        let geo = Rectangle::from_size(self.size.to_f64());
+        let clip = move |elem| match elem {
+            LayoutElementRenderElement::Wayland(elem) => {
+                if let Some(shader) = clip_shader.clone() {
+                    if ClippedSurfaceRenderElement::will_clip(&elem, s, geo, radius) {
+                        let elem =
+                            ClippedSurfaceRenderElement::new(elem, s, geo, shader.clone(), radius);
+                        return PickerThumbnailRenderElement::ClippedSurface(elem);
+                    }
+                }
+
+                let elem = LayoutElementRenderElement::Wayland(elem);
+                PickerThumbnailRenderElement::LayoutElement(elem)
+            }
+            LayoutElementRenderElement::SolidColor(elem) => {
+                if radius != CornerRadius::default() && has_border_shader {
+                    return BorderRenderElement::new(
+                        geo.size,
+                        Rectangle::from_size(geo.size),
+                        GradientInterpolation::default(),
+                        Color::from_color32f(elem.color()),
+                        Color::from_color32f(elem.color()),
+                        0.,
+                        Rectangle::from_size(geo.size),
+                        0.,
+                        radius,
+                        scale as f32,
+                        1.,
+                    )
+                    .into();
+                }
+
+                LayoutElementRenderElement::SolidColor(elem).into()
+            }
+            elem @ LayoutElementRenderElement::BackgroundEffect(_) => {
+                error!("background effect clipping is unimplemented");
+                elem.into()
+            }
+        };
+
+        let downscale = move |elem| {
+            let thumb_scale = Scale {
+                x: preview_geo.size.w / geo.size.w,
+                y: preview_geo.size.h / geo.size.h,
+            };
+            let elem = RescaleRenderElement::from_element(elem, Point::new(0, 0), thumb_scale);
+            let elem = RelocateRenderElement::from_element(
+                elem,
+                preview_geo.loc.to_physical_precise_round(scale),
+                Relocate::Relative,
+            );
+            WindowPickerUiRenderElement::Thumbnail(elem)
+        };
+
+        // Cursor border (drawn around the highlighted item).
+        if is_cursor {
+            let pad = Point::new(padding, padding);
+            let size = preview_geo.size + pad.to_size().upscale(2.);
+            let loc = preview_geo.loc - pad;
+
+            let mut border = self.border.borrow_mut();
+            let mut config = *border.config();
+            config.width = round(CURSOR_BORDER);
+            border.update_config(config);
+            border.set_thicken_corners(false);
+            border.update_render_elements(
+                size,
+                true,
+                true,
+                false,
+                Rectangle::default(),
+                CornerRadius::default().expanded_by(config.width as f32),
+                scale,
+                1.,
+            );
+            border.render(ctx.renderer, loc, &mut |elem| {
+                push(WindowPickerUiRenderElement::FocusRing(elem))
+            });
+        }
+
+        // Note on stacking: in niri, the first-pushed element is the topmost. So the order below
+        // goes from top to bottom: cursor border, color strip, selected tint, then the live
+        // preview underneath.
+
+        // Caller color strip along the bottom of the preview.
+        if let Some([r, g, b, a]) = self.color {
+            let strip_h = round(f64::min(COLOR_STRIP_HEIGHT, preview_geo.size.h));
+            let mut strip = self.color_strip.borrow_mut();
+            strip.resize(Size::from((preview_geo.size.w, strip_h)));
+            strip.set_color(Color32F::new(
+                r as f32 / 255.,
+                g as f32 / 255.,
+                b as f32 / 255.,
+                a as f32 / 255.,
+            ));
+            let loc = preview_geo.loc + Point::new(0., preview_geo.size.h - strip_h);
+            push(WindowPickerUiRenderElement::SolidColor(
+                SolidColorRenderElement::from_buffer(&strip, loc, 1., Kind::Unspecified),
+            ));
+        }
+
+        // Selected (chosen) fill overlay in multi mode.
+        if is_selected {
+            let mut fill = self.fill.borrow_mut();
+            fill.update_render_elements(
+                preview_geo.size,
+                true,
+                false,
+                false,
+                Rectangle::default(),
+                CornerRadius::default(),
+                scale,
+                1.,
+            );
+            fill.render(ctx.renderer, preview_geo.loc, &mut |elem| {
+                push(WindowPickerUiRenderElement::FocusRing(elem))
+            });
+        }
+
+        // Live preview, downscaled into preview_geo. Pushed last so it sits under the overlays.
+        mapped.render_normal(ctx.r(), Point::new(0., 0.), s, 1., &mut |elem| {
+            let elem = clip(elem);
+            let elem = downscale(elem);
+            push(elem)
+        });
+
+        // Label / title texture below the preview.
+        let should_block_out = ctx.target.should_block_out(mapped.rules().block_out_from);
+        if !should_block_out {
+            let texture = self.label_texture(ctx.as_gles().renderer, mapped, scale);
+            if let Some(texture) = texture {
+                let mut size = texture.logical_size();
+                size.w = f64::min(size.w, preview_geo.size.w);
+                let src = Rectangle::from_size(size);
+
+                let loc = preview_geo.loc
+                    + Point::new(
+                        (preview_geo.size.w - size.w) / 2.,
+                        preview_geo.size.h + title_gap,
+                    );
+                let loc = loc.to_physical_precise_round(scale).to_logical(scale);
+                let texture = TextureRenderElement::from_texture_buffer(
+                    texture,
+                    loc,
+                    1.,
+                    Some(src),
+                    None,
+                    Kind::Unspecified,
+                );
+                push(WindowPickerUiRenderElement::TextureElement(
+                    PrimaryGpuTextureRenderElement(texture),
+                ));
+            }
+        }
+    }
+}
+
+fn compute_view_offset(cur_x: f64, working_width: f64, new_col_x: f64, new_col_width: f64) -> f64 {
+    let new_x = new_col_x;
+    let new_right_x = new_col_x + new_col_width;
+
+    // If the column is already fully visible, leave the view as is.
+    if cur_x <= new_x && new_right_x <= cur_x + working_width {
+        return -(new_col_x - cur_x);
+    }
+
+    // Otherwise, prefer the alignment that results in less motion from the current position.
+    let dist_to_left = (cur_x - new_x).abs();
+    let dist_to_right = ((cur_x + working_width) - new_right_x).abs();
+    if dist_to_left <= dist_to_right {
+        0.
+    } else {
+        -(working_width - new_col_width)
+    }
+}
+
+impl TitleTexture {
+    fn get(
+        &mut self,
+        renderer: &mut GlesRenderer,
+        title: &str,
+        scale: f64,
+    ) -> Option<PickerTexture> {
+        if self.title != title || self.scale != scale {
+            self.texture = None;
+            self.title = title.to_owned();
+            self.scale = scale;
+        }
+
+        self.texture
+            .get_or_insert_with(|| generate_title_texture(renderer, title, scale).ok())
+            .clone()
+    }
+}
+
+fn generate_title_texture(
+    renderer: &mut GlesRenderer,
+    title: &str,
+    scale: f64,
+) -> anyhow::Result<PickerTexture> {
+    let _span = tracy_client::span!("window_picker::generate_title_texture");
+
+    let mut font = FontDescription::from_string(FONT);
+    font.set_absolute_size(to_physical_precise_round(scale, font.size()));
+
+    let surface = ImageSurface::create(cairo::Format::ARgb32, 0, 0)?;
+    let cr = cairo::Context::new(&surface)?;
+    let layout = pangocairo::functions::create_layout(&cr);
+    layout.context().set_round_glyph_positions(false);
+    layout.set_single_paragraph_mode(true);
+    layout.set_font_description(Some(&font));
+    layout.set_text(title);
+
+    let (width, height) = layout.pixel_size();
+    ensure!(width > 0 && height > 0);
+
+    // Guard against overly long titles.
+    let width = min(width, 16383);
+    let height = min(height, 16383);
+
+    let surface = ImageSurface::create(cairo::Format::ARgb32, width, height)?;
+    let cr = cairo::Context::new(&surface)?;
+    cr.set_source_rgb(1., 1., 1.);
+    pangocairo::functions::show_layout(&cr, &layout);
+
+    drop(cr);
+    let data = surface.take_data().unwrap();
+    let buffer = TextureBuffer::from_memory(
+        renderer,
+        &data,
+        Fourcc::Argb8888,
+        (width, height),
+        false,
+        scale,
+        Transform::Normal,
+        Vec::new(),
+    )?;
+
+    Ok(buffer)
+}

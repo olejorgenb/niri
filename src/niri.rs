@@ -171,6 +171,7 @@ use crate::ui::hotkey_overlay::HotkeyOverlay;
 use crate::ui::mru::{MruCloseRequest, WindowMruUi, WindowMruUiRenderElement};
 use crate::ui::screen_transition::{self, ScreenTransition};
 use crate::ui::screenshot_ui::{OutputScreenshot, ScreenshotUi, ScreenshotUiRenderElement};
+use crate::ui::window_picker::{WindowPickerUi, WindowPickerUiRenderElement};
 use crate::utils::scale::{closest_representable_scale, guess_monitor_scale};
 use crate::utils::spawning::{CHILD_DISPLAY, CHILD_ENV};
 use crate::utils::vblank_throttle::VBlankThrottle;
@@ -392,7 +393,10 @@ pub struct Niri {
     pub window_mru_ui: WindowMruUi,
     pub pending_mru_commit: Option<PendingMruCommit>,
 
+    pub window_picker_ui: WindowPickerUi,
+
     pub pick_window: Option<async_channel::Sender<Option<MappedId>>>,
+    pub pick_windows: Option<async_channel::Sender<Option<Vec<MappedId>>>>,
     pub pick_color: Option<async_channel::Sender<Option<niri_ipc::PickedColor>>>,
 
     pub debug_draw_opaque_regions: bool,
@@ -520,6 +524,7 @@ pub enum KeyboardFocus {
     ExitConfirmDialog,
     Overview,
     Mru,
+    Picker,
 }
 
 #[derive(Default, Clone, PartialEq)]
@@ -669,6 +674,7 @@ impl KeyboardFocus {
             KeyboardFocus::ExitConfirmDialog => None,
             KeyboardFocus::Overview => None,
             KeyboardFocus::Mru => None,
+            KeyboardFocus::Picker => None,
         }
     }
 
@@ -681,6 +687,7 @@ impl KeyboardFocus {
             KeyboardFocus::ExitConfirmDialog => None,
             KeyboardFocus::Overview => None,
             KeyboardFocus::Mru => None,
+            KeyboardFocus::Picker => None,
         }
     }
 
@@ -1144,6 +1151,8 @@ impl State {
             KeyboardFocus::ScreenshotUi
         } else if self.niri.window_mru_ui.is_open() {
             KeyboardFocus::Mru
+        } else if self.niri.window_picker_ui.is_open() {
+            KeyboardFocus::Picker
         } else if let Some(output) = self.niri.layout.active_output() {
             let mon = self.niri.layout.monitor_for_output(output).unwrap();
             let layers = layer_map_for_output(output);
@@ -2015,6 +2024,54 @@ impl State {
         self.niri.queue_redraw_all();
     }
 
+    pub fn open_window_picker(
+        &mut self,
+        windows: Vec<u64>,
+        select_mode: niri_ipc::PickSelectMode,
+        mut decorations: std::collections::HashMap<u64, niri_ipc::PickWindowDecoration>,
+        tx: async_channel::Sender<Option<Vec<MappedId>>>,
+    ) {
+        use crate::ui::window_picker::PickerInit;
+
+        // Cancel any ongoing pick before starting a new one.
+        self.niri.cancel_window_picker();
+
+        let Some(output) = self.niri.layout.active_output().cloned() else {
+            // No output to show the picker on; nothing to pick.
+            let _ = tx.send_blocking(Some(Vec::new()));
+            return;
+        };
+
+        // Resolve the requested ids to windows in the layout, in the requested order, dropping
+        // unknown/closed ids.
+        let mut items = Vec::new();
+        for id in windows {
+            let Some((_, mapped)) = self.niri.layout.windows().find(|(_, m)| m.id().get() == id)
+            else {
+                continue;
+            };
+            let decoration = decorations.remove(&id).unwrap_or_default();
+            items.push(PickerInit {
+                id: mapped.id(),
+                size: mapped.size(),
+                label: decoration.label,
+                color: decoration.color,
+            });
+        }
+
+        // If nothing valid was requested, reply immediately with an empty selection.
+        if items.is_empty() {
+            let _ = tx.send_blocking(Some(Vec::new()));
+            return;
+        }
+
+        self.niri
+            .window_picker_ui
+            .open(self.niri.clock.clone(), output, items, select_mode);
+        self.niri.pick_windows = Some(tx);
+        self.niri.queue_redraw_all();
+    }
+
     pub fn confirm_screenshot(&mut self, write_to_disk: bool) {
         let ScreenshotUi::Open { path, .. } = &mut self.niri.screenshot_ui else {
             return;
@@ -2408,6 +2465,7 @@ impl Niri {
 
         let screenshot_ui = ScreenshotUi::new(animation_clock.clone(), config.clone());
         let window_mru_ui = WindowMruUi::new(config.clone());
+        let window_picker_ui = WindowPickerUi::new(config.clone());
         let config_error_notification =
             ConfigErrorNotification::new(animation_clock.clone(), config.clone());
 
@@ -2603,7 +2661,10 @@ impl Niri {
             window_mru_ui,
             pending_mru_commit: None,
 
+            window_picker_ui,
+
             pick_window: None,
+            pick_windows: None,
             pick_color: None,
 
             debug_draw_opaque_regions: false,
@@ -2969,6 +3030,10 @@ impl Niri {
         if self.window_mru_ui.output() == Some(output) {
             self.cancel_mru();
         }
+
+        if self.window_picker_ui.output() == Some(output) {
+            self.cancel_window_picker();
+        }
     }
 
     pub fn output_resized(&mut self, output: &Output) {
@@ -3240,6 +3305,7 @@ impl Niri {
             || self.is_locked()
             || self.screenshot_ui.is_open()
             || self.window_mru_ui.is_open()
+            || self.window_picker_ui.is_open()
         {
             return None;
         }
@@ -3319,7 +3385,10 @@ impl Niri {
             return rv;
         }
 
-        if self.screenshot_ui.is_open() || self.window_mru_ui.is_open() {
+        if self.screenshot_ui.is_open()
+            || self.window_mru_ui.is_open()
+            || self.window_picker_ui.is_open()
+        {
             return rv;
         }
 
@@ -3985,6 +4054,7 @@ impl Niri {
             KeyboardFocus::ExitConfirmDialog => true,
             KeyboardFocus::Overview => true,
             KeyboardFocus::Mru => true,
+            KeyboardFocus::Picker => true,
         };
 
         self.layout.refresh(layout_is_active);
@@ -4057,6 +4127,7 @@ impl Niri {
         self.exit_confirm_dialog.advance_animations();
         self.screenshot_ui.advance_animations();
         self.window_mru_ui.advance_animations();
+        self.window_picker_ui.advance_animations();
 
         for state in self.output_state.values_mut() {
             if let Some(transition) = &mut state.screen_transition {
@@ -4284,6 +4355,10 @@ impl Niri {
 
         // Then, the Alt-Tab switcher.
         self.window_mru_ui
+            .render_output(self, output, ctx.r(), &mut |elem| push(elem.into()));
+
+        // And the IPC-driven window picker.
+        self.window_picker_ui
             .render_output(self, output, ctx.r(), &mut |elem| push(elem.into()));
 
         // Don't draw the focus ring on the workspaces while interactively moving above those
@@ -4601,6 +4676,7 @@ impl Niri {
             state.unfinished_animations_remain |= self.exit_confirm_dialog.are_animations_ongoing();
             state.unfinished_animations_remain |= self.screenshot_ui.are_animations_ongoing();
             state.unfinished_animations_remain |= self.window_mru_ui.are_animations_ongoing();
+            state.unfinished_animations_remain |= self.window_picker_ui.are_animations_ongoing();
             state.unfinished_animations_remain |= state.screen_transition.is_some();
 
             // Also keep redrawing if the current cursor is animated.
@@ -5924,6 +6000,7 @@ impl Niri {
                 self.cursor_manager
                     .set_cursor_image(CursorImageStatus::default_named());
                 self.cancel_mru();
+                self.cancel_window_picker();
 
                 if self.output_state.is_empty() {
                     // There are no outputs, lock the session right away.
@@ -6182,7 +6259,7 @@ impl Niri {
             return;
         }
 
-        if self.window_mru_ui.is_open() {
+        if self.window_mru_ui.is_open() || self.window_picker_ui.is_open() {
             return;
         }
 
@@ -6432,6 +6509,32 @@ impl Niri {
         self.close_mru(MruCloseRequest::Cancel);
     }
 
+    /// Closes the window picker and sends the result to the IPC caller.
+    ///
+    /// On confirm, the selected ids are sent; on cancel, `None` is sent (which the caller sees as
+    /// an error). Does nothing if the picker isn't open.
+    pub fn close_window_picker(&mut self, confirm: bool) {
+        if !self.window_picker_ui.is_open() {
+            return;
+        }
+        self.queue_redraw_all();
+
+        let result = self.window_picker_ui.close(confirm);
+        if let Some(tx) = self.pick_windows.take() {
+            let _ = tx.send_blocking(result);
+        }
+    }
+
+    pub fn cancel_window_picker(&mut self) {
+        self.close_window_picker(false);
+    }
+
+    pub fn queue_redraw_window_picker_output(&mut self) {
+        if let Some(output) = self.window_picker_ui.output().cloned() {
+            self.queue_redraw(&output);
+        }
+    }
+
     /// Apply a pending MRU commit immediately.
     ///
     /// Called for example on keyboard events that reach the active window, which immediately adds
@@ -6522,6 +6625,7 @@ niri_render_elements! {
         SolidColor = SolidColorRenderElement,
         ScreenshotUi = ScreenshotUiRenderElement,
         WindowMruUi = WindowMruUiRenderElement<R>,
+        WindowPickerUi = WindowPickerUiRenderElement<R>,
         ExitConfirmDialog = ExitConfirmDialogRenderElement,
         Texture = PrimaryGpuTextureRenderElement,
         // Used for the CPU-rendered panels.

@@ -35,6 +35,11 @@ pub fn handle_msg(mut msg: Msg, json: bool) -> anyhow::Result<()> {
         Msg::FocusedWindow => Request::FocusedWindow,
         Msg::FocusedOutput => Request::FocusedOutput,
         Msg::PickWindow => Request::PickWindow,
+        Msg::PickWindows { ids, select_mode } => Request::PickWindows {
+            windows: ids.clone(),
+            select_mode: *select_mode,
+            decorations: Default::default(),
+        },
         Msg::PickColor => Request::PickColor,
         Msg::Action { action } => Request::Action(action.clone()),
         Msg::Output { output, action } => Request::Output {
@@ -295,6 +300,28 @@ pub fn handle_msg(mut msg: Msg, json: bool) -> anyhow::Result<()> {
                 print_window(&window);
             } else {
                 println!("No window selected.");
+            }
+        }
+        Msg::PickWindows { .. } => {
+            let Response::PickedWindows(ids) = response else {
+                bail!("unexpected response: expected PickedWindows, got {response:?}");
+            };
+
+            if json {
+                let ids = serde_json::to_string(&ids).context("error formatting response")?;
+                println!("{ids}");
+                return Ok(());
+            }
+
+            if ids.is_empty() {
+                println!("No windows selected.");
+            } else {
+                let ids = ids
+                    .iter()
+                    .map(u64::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                println!("Picked windows: {ids}");
             }
         }
         Msg::PickColor => {
