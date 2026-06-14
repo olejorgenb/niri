@@ -150,17 +150,44 @@ checkmark/filled-strip treatment in multi mode.
 The picker is keyboard-driven and modal (opened by IPC, not by a held modifier),
 so it owns keys while open — same shape as the screenshot UI branches
 (`screenshot_ui.is_open()` checks at `:919`, `:930`, etc.) and the MRU branch at
-`:510`. Add an early branch: when `window_picker_ui.is_open()`, intercept keys:
-
-- Left/Right (and h/l) → `move_left`/`move_right`.
-- Space → `toggle_current` (multi); in single mode, Space = confirm-current.
-- Enter → `confirm` → send selection down `pick_windows` tx, close.
-- Esc → `cancel` → send `None`, close.
-- Pointer: click a tile to toggle/confirm; scroll/drag to pan (reuse MRU pointer
-  handling if lifted, else minimal).
+`:510`. Add an early branch: when `window_picker_ui.is_open()`, route input per
+the interaction model above. Keybindings are **fixed for v1**
+(arrows / `h` / `l` / `Home` / `End` / `Space` / `Enter` / `Esc`); honoring
+config binds is a later option.
 
 Closing (confirm or cancel) sends through the stashed sender and clears
 `KeyboardFocus::Picker`, restoring previous focus exactly like `close_mru`.
+
+### Interaction model (resolved)
+
+Two distinct bits of state:
+
+- **Cursor** — the single highlighted tile (keyboard focus), always exactly one,
+  drawn with the focus-ring/border element.
+- **Selection** — the set of tiles that will be returned. Single mode: implicit
+  (whatever the cursor confirms). Multi mode: an independent toggled set, drawn
+  with a distinct check/filled-strip treatment so "highlighted" reads
+  differently from "chosen".
+
+**Keyboard (both modes)**: `Left`/`Right` (and `h`/`l`) move the cursor (strip
+auto-pans to keep it in view); `Home`/`End` jump to first/last; `Esc` cancels
+(`None` down the channel, restore prior focus).
+
+**Single mode**: `Enter`/`Space` confirm the cursor → returns `[cursor]`, closes.
+
+**Multi mode**: `Space` toggles the cursor tile in/out of the selection (append
+on, remove off; cursor stays put); `Enter` confirms → returns the toggled set
+**in toggle order**, closes. Empty set is a valid `vec![]` result. **Commit is
+keyboard-only by design** — no Done button or backdrop-commit affordance.
+
+**Mouse (both modes)**: hover moves the cursor; scroll/drag pans the strip;
+right-click or click outside any tile cancels.
+
+**Mouse — single mode**: left-click a tile **confirms immediately** → returns
+`[that]`, closes.
+
+**Mouse — multi mode**: left-click a tile toggles it (same as `Space` on it) and
+stays open; commit still requires `Enter`.
 
 ## Render & lifecycle integration (`src/niri.rs`)
 
@@ -216,10 +243,14 @@ Wire `window_picker_ui` everywhere `window_mru_ui` is wired:
    Assume focused output.
 3. **Empty-request behavior** — immediate empty reply vs. error. Assume empty
    `Ok`.
-4. **Keybindings** — fixed (arrows/space/enter/esc) for v1, or honor config
-   later.
+4. **Keybindings** — **resolved**: fixed for v1
+   (arrows/`h`/`l`/`Home`/`End`/`Space`/`Enter`/`Esc`); honoring config binds is
+   a later option.
 5. **Title source** — caller `label` overrides, else fall back to the window
    title (reusing MRU title path).
+6. **Mouse-only multi commit** — **resolved**: not provided; finishing a
+   multi-select requires `Enter` (keyboard).
+7. **Single-mode click** — **resolved**: left-click confirms immediately.
 
 ## Phasing
 
