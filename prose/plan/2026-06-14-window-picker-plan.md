@@ -1,0 +1,230 @@
+# Plan: generic in-niri window picker (`PickWindows`)
+
+Status: **proposed** (piri soft-fork feature). Pinned against niri `5d71d965` (piri branch).
+
+## Goal
+
+Give external tools an IPC primitive to pop up an interactive, in-compositor
+window picker: "show a strip of live thumbnails for *these* windows, each
+optionally labeled and color-tagged, let the user select in single or multi
+mode, and return the chosen window id(s)." Pixels never leave niri — the caller
+only learns which ids were picked.
+
+This is deliberately the **non-security-sensitive** sibling of "export window
+bitmaps to external tools." Here the compositor renders and the tool only
+receives ids it could already enumerate via `Request::Windows`, so there is no
+new capability surface. (Bitmap export is a separate, harder problem with a real
+permission/portal design and is explicitly out of scope.)
+
+## Locked decisions
+
+- **Separate UI module** (`src/ui/window_picker.rs`), reusing helper
+  functions/structures from `mru.rs` where sensible rather than extending it.
+- **Horizontal strip** layout to start (alt-tab-like). Grid is a later option.
+- **Explicit window ids** supplied by the caller (niri does no filtering policy).
+- **Return in selection order.**
+- New UI module depending on niri's render helpers is **acceptable** (accepted
+  soft-fork upkeep cost).
+
+## Why this is low-risk: it generalizes existing machinery
+
+Two precedents already solve the hard parts; the feature is mostly parameterizing
+them.
+
+1. **Deferred-reply interactive picker over IPC** — `Request::PickWindow` /
+   `PickColor`. The server handler (`src/ipc/server.rs:343`) creates an
+   `async_channel`, `insert_idle`s to set up an input grab/UI and stash the
+   sender (`niri.pick_window: Option<Sender<Option<MappedId>>>`,
+   `src/niri.rs:397`), then `rx.recv().await`s and serializes the reply. Our
+   picker is the same dance with the channel carrying `Option<Vec<MappedId>>`
+   (`None` = cancelled, empty vec = confirmed-with-nothing).
+
+2. **Live-thumbnail modal selection UI** — the MRU/alt-tab strip
+   (`src/ui/mru.rs`): a horizontal strip of live window thumbnails with a
+   selected index, per-window **title textures**, selection borders,
+   `SolidColorBuffer` backdrops, and even a "scope panel" + `app_id_filter` /
+   `match_filter` categorization concept. Keyboard is routed to it via an
+   internal focus mode (`KeyboardFocus::Mru`, `src/niri.rs:524`), not a Smithay
+   grab; confirm/cancel return a result (`close_mru` → `Option<Window>`,
+   `src/niri.rs:6434`). The screenshot UI (`src/ui/screenshot_ui.rs`) is the
+   second template for a full-screen modal that owns input and returns a value.
+
+So none of the four requested capabilities (configurable window set, labels,
+color strips, multi-select) need new rendering or input primitives.
+
+## IPC surface (`niri-ipc/src/lib.rs`)
+
+```rust
+// Request
+PickWindows {
+    /// Candidate windows, in the order to display them. Unknown ids are skipped.
+    windows: Vec<u64>,
+    /// Single- or multi-select.
+    select_mode: PickSelectMode,            // Single | Multi
+    /// Optional per-window decoration, keyed by window id.
+    decorations: HashMap<u64, PickWindowDecoration>,  // { label: Option<String>, color: Option<[u8;4]> }
+}
+
+// Response
+PickedWindows(Vec<u64>)   // selected ids, in selection order; empty if confirmed-empty
+                          // cancellation surfaces as Reply::Err (mirroring PickWindow's error path)
+```
+
+CLI mirror in `src/cli.rs` (`Msg::PickWindows { ... }`) and `src/ipc/client.rs`
+(`Msg::PickWindows => Request::PickWindows`, plus pretty-print of the result, by
+analogy with the `PickWindow` arm at `src/ipc/client.rs:283`).
+
+Notes:
+- `--select-mode multi|single` maps to `PickSelectMode`.
+- Color as RGBA `[u8;4]` keeps the wire dumb; the picker paints it as the bottom
+  strip. Label is free text rendered with the same text-texture path the MRU
+  uses for titles (`Thumbnail::title_texture`, `src/ui/mru.rs:325`).
+- `decorations` is a side map so callers can pass only the windows they want to
+  annotate.
+
+## State & server plumbing
+
+- `src/niri.rs`: add `pub pick_windows: Option<async_channel::Sender<Option<Vec<MappedId>>>>`
+  next to `pick_window` (init `None` at `src/niri.rs:2619`). Add
+  `pub window_picker_ui: WindowPickerUi` next to `window_mru_ui`
+  (`src/niri.rs:394`), constructed at `src/niri.rs:2422`.
+- `src/ipc/server.rs`: new `Request::PickWindows { .. }` arm modeled on
+  `PickWindow` (`:343`): `async_channel::bounded(1)`, `insert_idle` to open the
+  picker UI with the resolved window list + decorations + mode and stash `tx`,
+  then `rx.recv().await`. On `Some(ids)` → `Response::PickedWindows(ids.map(get))`;
+  on `None`/recv-error → `Reply::Err("window pick cancelled")`.
+- `KeyboardFocus`: add `Picker` variant (`src/niri.rs:524`); mirror the `Mru`
+  arms (`:673`, `:685`, `:1153`, `:4000`). `is_locked`/grab predicates that
+  currently check `window_mru_ui.is_open()` (`src/niri.rs:3255`, `:3335`) also
+  check the picker.
+
+## New UI module: `src/ui/window_picker.rs`
+
+Modeled on `mru.rs`, reusing where sensible:
+
+- **Reuse directly**: `Thumbnail` rendering approach (live
+  `LayoutElementRenderElement`, clipped surface, border), `TextureBuffer` title
+  texture path, `SolidColorBuffer` for backdrop + the new bottom color strip,
+  the render-element enum pattern (`ThumbnailRenderElement` /
+  `WindowMruUiRenderElement`), animation helpers (`advance_animations`,
+  `render_offset`). Where a helper in `mru.rs` is private but generic
+  (thumbnail layout math, title texture), lift it into a shared spot (e.g.
+  `src/ui/thumbnail.rs` or `render_helpers`) and have both call it — but only if
+  cheap; otherwise copy, to keep merge isolation.
+- **New**: an explicit ordered window list (not MRU order), a per-tile
+  `label`/`color`, a multi-select `selected: Vec<MappedId>` (selection order),
+  and a `mode: Single | Multi`.
+
+Sketch:
+
+```rust
+pub struct WindowPicker {
+    output: Option<Output>,
+    items: Vec<PickerItem>,      // { window, decoration, thumbnail }
+    cursor: usize,               // highlighted item
+    selected: Vec<MappedId>,     // multi: toggled set in selection order
+    mode: PickSelectMode,
+}
+pub struct WindowPickerUi { /* open/closed state, anim, render caches, like WindowMruUi */ }
+
+impl WindowPickerUi {
+    pub fn open(&mut self, output, items, mode, sender_token);
+    pub fn is_open(&self) -> bool;
+    pub fn move_left/right(&mut self);
+    pub fn toggle_current(&mut self);          // multi
+    pub fn confirm(&mut self) -> Vec<MappedId>; // single: [cursor]; multi: selected
+    pub fn cancel(&mut self);                   // -> None down the channel
+    pub fn render(&self, renderer, output) -> Vec<WindowPickerUiRenderElement>;
+    pub fn advance_animations(&mut self, ...);
+    pub fn are_animations_ongoing(&self) -> bool;
+}
+```
+
+Rendering per tile (bottom strip): one extra `SolidColorRenderElement` sized to
+the thumbnail width × strip-height at the tile's bottom, colored from
+`decoration.color`; selection state shown by the existing border element plus a
+checkmark/filled-strip treatment in multi mode.
+
+## Input handling (`src/input/mod.rs`)
+
+The picker is keyboard-driven and modal (opened by IPC, not by a held modifier),
+so it owns keys while open — same shape as the screenshot UI branches
+(`screenshot_ui.is_open()` checks at `:919`, `:930`, etc.) and the MRU branch at
+`:510`. Add an early branch: when `window_picker_ui.is_open()`, intercept keys:
+
+- Left/Right (and h/l) → `move_left`/`move_right`.
+- Space → `toggle_current` (multi); in single mode, Space = confirm-current.
+- Enter → `confirm` → send selection down `pick_windows` tx, close.
+- Esc → `cancel` → send `None`, close.
+- Pointer: click a tile to toggle/confirm; scroll/drag to pan (reuse MRU pointer
+  handling if lifted, else minimal).
+
+Closing (confirm or cancel) sends through the stashed sender and clears
+`KeyboardFocus::Picker`, restoring previous focus exactly like `close_mru`.
+
+## Render & lifecycle integration (`src/niri.rs`)
+
+Wire `window_picker_ui` everywhere `window_mru_ui` is wired:
+- render pass (`:4299`),
+- `advance_animations` (`:4072`),
+- `are_animations_ongoing` (`:4616`),
+- output-removed cancel (`:2982`),
+- redraw/keyboard-focus predicates (`:3255`, `:3335`, `:1153`).
+
+## File-by-file change list
+
+| File | Change |
+|---|---|
+| `niri-ipc/src/lib.rs` | `Request::PickWindows`, `Response::PickedWindows`, `PickSelectMode`, `PickWindowDecoration` |
+| `src/ipc/server.rs` | `PickWindows` handler (async_channel, insert_idle, await) |
+| `src/ipc/client.rs` | CLI request mapping + result pretty-print |
+| `src/cli.rs` | `Msg::PickWindows { select_mode, ids, ... }` subcommand |
+| `src/niri.rs` | `pick_windows` sender, `window_picker_ui` field + ctor, `KeyboardFocus::Picker`, render/anim/predicate wiring |
+| `src/ui/window_picker.rs` | **new** UI module |
+| `src/ui/mod.rs` | `pub mod window_picker;` |
+| `src/input/mod.rs` | modal key/pointer handling when picker open |
+| (`src/ui/thumbnail.rs` or similar) | optional: lifted shared thumbnail/title helpers if extraction is cheap |
+
+## Multi-select & return semantics
+
+- `selected` is appended on toggle-on, removed on toggle-off → naturally
+  selection order. Confirm returns it as-is.
+- Single mode ignores `selected`; confirm returns `[items[cursor].id]`.
+- Unknown/closed ids in the request are dropped at open time; if the list ends
+  up empty, reply immediately with `Ok(PickedWindows(vec![]))` (nothing to pick).
+- A window closing while the picker is open: drop it from `items`/`selected` and
+  re-layout (hook into the existing window-closed path that already calls
+  `cancel_mru` on output loss).
+
+## Soft-fork posture
+
+- Almost entirely additive: one new module, new enum variants, new struct
+  fields, new match arms. The only edits to existing functions are the
+  parallel-to-MRU wiring lines in `niri.rs`/`input/mod.rs`.
+- The real upkeep cost is that `window_picker.rs` tracks niri's render-helper and
+  thumbnail APIs, which upstream churns. Mitigation: keep the module thin and, if
+  we lift shared helpers, lift them in a way that mirrors upstream names so
+  re-syncs are mechanical.
+- The IPC request/response is upstreamable as-is (a clean generalization of
+  `PickWindow`); worth offering upstream to shrink the fork.
+
+## Open questions
+
+1. **Decoration ownership** — keep `color`/`label` fully caller-supplied (dumb
+   compositor) — assumed yes.
+2. **Output** — show on the focused output only (v1) vs. caller-specified.
+   Assume focused output.
+3. **Empty-request behavior** — immediate empty reply vs. error. Assume empty
+   `Ok`.
+4. **Keybindings** — fixed (arrows/space/enter/esc) for v1, or honor config
+   later.
+5. **Title source** — caller `label` overrides, else fall back to the window
+   title (reusing MRU title path).
+
+## Phasing
+
+- **M1**: IPC types + server plumbing + minimal module that renders the strip
+  (no labels/colors) with single-select confirm/cancel. Proves the round-trip.
+- **M2**: multi-select + selection-order return + bottom color strip + labels.
+- **M3**: pointer interaction, animations polish, window-closed-during-pick
+  handling.
