@@ -85,6 +85,10 @@ pub enum Msg {
         /// Whether to allow selecting a single window or several.
         #[arg(long, value_enum, default_value_t = niri_ipc::PickSelectMode::Single)]
         select_mode: niri_ipc::PickSelectMode,
+        /// Thumbnail size as a fraction of each window's real size (e.g. 1.0 for real size, 0.5
+        /// for half). Defaults to a heuristic size.
+        #[arg(long)]
+        scale: Option<f64>,
     },
     /// Pick a color from the screen with the mouse.
     PickColor,

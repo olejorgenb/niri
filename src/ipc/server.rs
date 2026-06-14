@@ -373,10 +373,11 @@ async fn process(ctx: &ClientCtx, request: Request) -> Reply {
             windows,
             select_mode,
             decorations,
+            scale,
         } => {
             let (tx, rx) = async_channel::bounded(1);
             ctx.event_loop.insert_idle(move |state| {
-                state.open_window_picker(windows, select_mode, decorations, tx);
+                state.open_window_picker(windows, select_mode, decorations, scale, tx);
             });
             let result = rx.recv().await;
             let ids = result.map_err(|_| String::from("error getting picked windows"))?;

@@ -97,6 +97,11 @@ pub enum Request {
         ///
         /// Callers only need to include entries for windows they want to annotate.
         decorations: HashMap<u64, PickWindowDecoration>,
+        /// Thumbnail size as a fraction of each window's real size (`1.0` = real size). `None`
+        /// (or values `<= 0`) uses a default heuristic size. Thumbnails are always clamped to stay
+        /// within the output.
+        #[serde(default)]
+        scale: Option<f64>,
     },
     /// Request picking a color from the screen.
     PickColor,

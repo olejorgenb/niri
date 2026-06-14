@@ -35,10 +35,15 @@ pub fn handle_msg(mut msg: Msg, json: bool) -> anyhow::Result<()> {
         Msg::FocusedWindow => Request::FocusedWindow,
         Msg::FocusedOutput => Request::FocusedOutput,
         Msg::PickWindow => Request::PickWindow,
-        Msg::PickWindows { ids, select_mode } => Request::PickWindows {
+        Msg::PickWindows {
+            ids,
+            select_mode,
+            scale,
+        } => Request::PickWindows {
             windows: ids.clone(),
             select_mode: *select_mode,
             decorations: Default::default(),
+            scale: *scale,
         },
         Msg::PickColor => Request::PickColor,
         Msg::Action { action } => Request::Action(action.clone()),

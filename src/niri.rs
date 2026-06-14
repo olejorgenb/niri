@@ -2029,6 +2029,7 @@ impl State {
         windows: Vec<u64>,
         select_mode: niri_ipc::PickSelectMode,
         mut decorations: std::collections::HashMap<u64, niri_ipc::PickWindowDecoration>,
+        scale: Option<f64>,
         tx: async_channel::Sender<Option<Vec<MappedId>>>,
     ) {
         use crate::ui::window_picker::PickerInit;
@@ -2067,7 +2068,7 @@ impl State {
 
         self.niri
             .window_picker_ui
-            .open(self.niri.clock.clone(), output, items, select_mode);
+            .open(self.niri.clock.clone(), output, items, select_mode, scale);
         self.niri.pick_windows = Some(tx);
         self.niri.queue_redraw_all();
     }

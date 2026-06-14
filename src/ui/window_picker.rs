@@ -56,6 +56,9 @@ const MAX_PREVIEW_HEIGHT: f64 = 480.;
 /// Largest fraction of the output a preview may take up.
 const MAX_PREVIEW_SCALE: f64 = 0.5;
 
+/// Hard upper bound on a preview's size as a fraction of the output, after applying caller zoom.
+const MAX_PREVIEW_OUTPUT_FRACTION: f64 = 0.9;
+
 /// Border width on the cursor (highlighted) thumbnail.
 const CURSOR_BORDER: f64 = 4.;
 
@@ -137,6 +140,10 @@ struct WindowPicker {
     /// Single- or multi-select.
     mode: PickSelectMode,
 
+    /// Caller-requested thumbnail scale (fraction of the window's real size). `None` uses the
+    /// default heuristic size.
+    scale_override: Option<f64>,
+
     /// Output the picker is shown on.
     output: Output,
 
@@ -208,14 +215,19 @@ impl WindowPickerUi {
         output: Output,
         items: Vec<PickerInit>,
         mode: PickSelectMode,
+        scale: Option<f64>,
     ) {
         let items = items.into_iter().map(PickerItem::new).collect::<Vec<_>>();
+
+        // A non-positive scale is meaningless; treat it (and a missing one) as the default.
+        let scale_override = scale.filter(|s| *s > 0.);
 
         let mut picker = WindowPicker {
             items,
             cursor: 0,
             selected: Vec::new(),
             mode,
+            scale_override,
             output,
             view_pos: ViewPos::Static(0.),
             freeze_view: false,
@@ -457,21 +469,44 @@ impl PickerItem {
         }
     }
 
-    fn preview_size(&self, output_size: Size<f64, Logical>, scale: f64) -> Size<f64, Logical> {
-        let max_height = f64::min(MAX_PREVIEW_HEIGHT, output_size.h * MAX_PREVIEW_SCALE);
-        let output_ratio = output_size.w / output_size.h;
-        let max_width = max_height * output_ratio;
-
+    /// Computes the preview size for this window.
+    ///
+    /// `scale_override` is the caller-requested thumbnail size as a fraction of the window's real
+    /// size (`1.0` = real size). When `None`, a default heuristic size is used instead. The result
+    /// is always kept within the output.
+    fn preview_size(
+        &self,
+        output_size: Size<f64, Logical>,
+        output_scale: f64,
+        scale_override: Option<f64>,
+    ) -> Size<f64, Logical> {
         let size = self.size.to_f64();
         let min_scale = f64::min(1., PREVIEW_MIN_SIZE / f64::max(size.w, size.h));
 
-        let thumb_scale = f64::min(max_width / size.w, max_height / size.h);
-        let thumb_scale = f64::min(MAX_PREVIEW_SCALE, thumb_scale);
-        let thumb_scale = f64::max(min_scale, thumb_scale);
+        let thumb_scale = match scale_override {
+            // Explicit scale: thumbnail size relative to the window's real size, bounded only so
+            // it stays within a safe fraction of the output.
+            Some(s) => {
+                let max_w = output_size.w * MAX_PREVIEW_OUTPUT_FRACTION;
+                let max_h = output_size.h * MAX_PREVIEW_OUTPUT_FRACTION;
+                let fit = f64::min(max_w / size.w, max_h / size.h);
+                s.min(fit).max(min_scale)
+            }
+            // Default heuristic sizing: at most MAX_PREVIEW_SCALE of the real size, and within an
+            // absolute height cap / half the output.
+            None => {
+                let max_height = f64::min(MAX_PREVIEW_HEIGHT, output_size.h * MAX_PREVIEW_SCALE);
+                let max_width = max_height * (output_size.w / output_size.h);
+                let fit = f64::min(max_width / size.w, max_height / size.h);
+                f64::min(MAX_PREVIEW_SCALE, fit).max(min_scale)
+            }
+        };
+
         let size = size.upscale(thumb_scale);
 
         // Round to physical pixels.
-        size.to_physical_precise_round(scale).to_logical(scale)
+        size.to_physical_precise_round(output_scale)
+            .to_logical(output_scale)
     }
 
     fn label_texture(
@@ -522,9 +557,10 @@ impl WindowPicker {
         let round = move |logical: f64| round_logical_in_physical(scale, logical);
         let gap = self.gap(scale);
 
+        let scale_override = self.scale_override;
         let mut x = 0.;
         self.items.iter().map(move |item| {
-            let size = item.preview_size(output_size, scale);
+            let size = item.preview_size(output_size, scale, scale_override);
             let y = round((output_size.h - size.h) / 2.);
 
             let loc = Point::new(x, y);
