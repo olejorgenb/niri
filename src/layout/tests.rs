@@ -494,6 +494,12 @@ enum Op {
     MoveColumnLeftOrToMonitorLeft(#[proptest(strategy = "1..=2u8")] u8),
     MoveColumnRightOrToMonitorRight(#[proptest(strategy = "1..=2u8")] u8),
     MoveColumnToIndex(#[proptest(strategy = "1..=5usize")] usize),
+    MoveColumnToIndexById {
+        #[proptest(strategy = "1..=5usize")]
+        id: usize,
+        #[proptest(strategy = "1..=5usize")]
+        index: usize,
+    },
     MoveWindowDown,
     MoveWindowUp,
     MoveWindowDownOrToWorkspaceDown,
@@ -1158,6 +1164,11 @@ impl Op {
                 layout.move_column_right_or_to_output(&output);
             }
             Op::MoveColumnToIndex(index) => layout.move_column_to_index(index),
+            Op::MoveColumnToIndexById { id, index } => {
+                if layout.has_window(&id) {
+                    layout.move_column_to_index_by_id(&id, index);
+                }
+            }
             Op::MoveWindowDown => layout.move_down(),
             Op::MoveWindowUp => layout.move_up(),
             Op::MoveWindowDownOrToWorkspaceDown => layout.move_down_or_to_workspace_down(),

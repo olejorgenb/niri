@@ -1078,6 +1078,13 @@ impl<W: LayoutElement> Workspace<W> {
         self.scrolling.move_column_to_index(index);
     }
 
+    /// Move the column containing `window` to `index` (1-based), without changing focus.
+    ///
+    /// No-op if `window` is not a tiled window in the scrolling layout (e.g. it is floating).
+    pub fn move_column_to_index_by_id(&mut self, window: &W::Id, index: usize) {
+        self.scrolling.move_column_to_index_of(window, index);
+    }
+
     pub fn move_down(&mut self) -> bool {
         if self.floating_is_active.get() {
             self.floating.move_down();

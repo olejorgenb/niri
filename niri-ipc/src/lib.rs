@@ -406,6 +406,21 @@ pub enum Action {
         #[cfg_attr(feature = "clap", arg())]
         index: usize,
     },
+    /// Move the column containing a specific window to a specific index on its workspace.
+    ///
+    /// Unlike [`Action::MoveColumnToIndex`], the column is selected by window id rather than by
+    /// focus. The focused window is not changed and the movement is not animated, so this is
+    /// suited to scripted, by-id reordering of a workspace.
+    MoveColumnToIndexById {
+        /// New index for the column.
+        ///
+        /// The index starts from 1 for the first column.
+        #[cfg_attr(feature = "clap", arg())]
+        index: usize,
+        /// Id of a window in the column to move.
+        #[cfg_attr(feature = "clap", arg(long))]
+        id: u64,
+    },
     /// Move the focused window down in a column.
     MoveWindowDown {},
     /// Move the focused window up in a column.

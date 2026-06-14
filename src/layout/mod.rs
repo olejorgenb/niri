@@ -1845,6 +1845,17 @@ impl<W: LayoutElement> Layout<W> {
         workspace.move_column_to_index(index);
     }
 
+    /// Move the column containing `window` to `index` (1-based) within its workspace.
+    ///
+    /// Unlike [`Self::move_column_to_index`], this targets the column by window id rather than the
+    /// focused column, leaves the focused window unchanged, and does not animate.
+    pub fn move_column_to_index_by_id(&mut self, window: &W::Id, index: usize) {
+        let Some(workspace) = self.workspaces_mut().find(|ws| ws.has_window(window)) else {
+            return;
+        };
+        workspace.move_column_to_index_by_id(window, index);
+    }
+
     pub fn move_down(&mut self) {
         let Some(workspace) = self.active_workspace_mut() else {
             return;

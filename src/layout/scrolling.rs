@@ -1677,6 +1677,46 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         self.move_column_to(index.saturating_sub(1).min(self.columns.len() - 1));
     }
 
+    /// Move the column containing `window` to `index` (1-based), without changing focus or
+    /// animating.
+    ///
+    /// The focused column stays visually in place: its on-screen position is determined solely by
+    /// `view_offset` (see [`Self::view_pos`]), which we leave untouched, so reindexing the columns
+    /// around it reflows the others while the focused one stays put.
+    pub fn move_column_to_index_of(&mut self, window: &W::Id, index: usize) {
+        let Some(from_idx) = self.columns.iter().position(|col| col.contains(window)) else {
+            return;
+        };
+
+        // `new_idx` is the final 0-based position; inserting there (into the vec with the moved
+        // column removed) lands the column at 1-based `index` regardless of `from_idx`.
+        let new_idx = index.saturating_sub(1).min(self.columns.len() - 1);
+        if new_idx == from_idx {
+            return;
+        }
+
+        let moving_active = from_idx == self.active_column_idx;
+
+        let column = self.columns.remove(from_idx);
+        let data = self.data.remove(from_idx);
+        self.columns.insert(new_idx, column);
+        self.data.insert(new_idx, data);
+
+        // Keep the same column focused.
+        if moving_active {
+            self.active_column_idx = new_idx;
+        } else {
+            let mut idx = self.active_column_idx;
+            if from_idx < idx {
+                idx -= 1;
+            }
+            if new_idx <= idx {
+                idx += 1;
+            }
+            self.active_column_idx = idx;
+        }
+    }
+
     fn move_column_to(&mut self, new_idx: usize) {
         if self.active_column_idx == new_idx {
             return;

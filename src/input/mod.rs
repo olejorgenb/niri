@@ -1422,6 +1422,16 @@ impl State {
                 // FIXME: granular
                 self.niri.queue_redraw_all();
             }
+            Action::MoveColumnToIndexById { window_id, new_idx } => {
+                let window = self.niri.layout.windows().find(|(_, m)| m.id().get() == window_id);
+                let window = window.map(|(_, m)| m.window.clone());
+                if let Some(window) = window {
+                    self.niri.layout.move_column_to_index_by_id(&window, new_idx);
+                    // Focus is intentionally left unchanged, so no cursor warp.
+                    // FIXME: granular
+                    self.niri.queue_redraw_all();
+                }
+            }
             Action::FocusWorkspaceDown => {
                 self.niri.layout.switch_workspace_down();
                 self.maybe_warp_cursor_to_focus();
