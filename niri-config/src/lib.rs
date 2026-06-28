@@ -656,6 +656,31 @@ mod tests {
     }
 
     #[test]
+    fn parse_close_window_focus() {
+        use niri_ipc::FocusAfterClose;
+
+        let config = do_parse(
+            r##"
+            binds {
+                Mod+Q { close-window; }
+                Mod+W { close-window focus="left"; }
+                Mod+E { close-window focus="auto"; }
+            }
+            "##,
+        );
+
+        let actions: Vec<_> = config.binds.0.iter().map(|b| &b.action).collect();
+        assert_eq!(
+            actions,
+            [
+                &Action::CloseWindow(FocusAfterClose::Auto),
+                &Action::CloseWindow(FocusAfterClose::Left),
+                &Action::CloseWindow(FocusAfterClose::Auto),
+            ],
+        );
+    }
+
+    #[test]
     fn parse() {
         let parsed = do_parse(
             r##"
@@ -2008,7 +2033,9 @@ mod tests {
                                 COMPOSITOR,
                             ),
                         },
-                        action: CloseWindow,
+                        action: CloseWindow(
+                            Auto,
+                        ),
                         repeat: true,
                         cooldown: None,
                         allow_when_locked: false,

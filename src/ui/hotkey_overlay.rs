@@ -6,6 +6,7 @@ use std::iter::zip;
 use std::rc::Rc;
 
 use niri_config::{Action, Bind, Config, Key, ModKey, Modifiers, Trigger};
+use niri_ipc::FocusAfterClose;
 use pangocairo::cairo::{self, ImageSurface};
 use pangocairo::pango::{AttrColor, AttrInt, AttrList, AttrString, FontDescription, Weight};
 use smithay::backend::renderer::element::Kind;
@@ -211,7 +212,7 @@ fn collect_actions(config: &Config) -> Vec<&Action> {
     }
 
     actions.extend(&[
-        &Action::CloseWindow,
+        &Action::CloseWindow(FocusAfterClose::Auto),
         &Action::FocusColumnLeft,
         &Action::FocusColumnRight,
         &Action::MoveColumnLeft,
@@ -459,7 +460,7 @@ fn action_name(action: &Action) -> String {
     match action {
         Action::Quit(_) => String::from("Exit niri"),
         Action::ShowHotkeyOverlay => String::from("Show Important Hotkeys"),
-        Action::CloseWindow => String::from("Close Focused Window"),
+        Action::CloseWindow(_) => String::from("Close Focused Window"),
         Action::FocusColumnLeft => String::from("Focus Column to the Left"),
         Action::FocusColumnRight => String::from("Focus Column to the Right"),
         Action::MoveColumnLeft => String::from("Move Column Left"),

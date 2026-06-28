@@ -1159,6 +1159,21 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         Some(self.remove_column_by_idx(self.active_column_idx, None))
     }
 
+    /// Requests that removing `window`'s column activates the column to its left.
+    ///
+    /// Reuses the `activate_prev_column_on_removal` machinery, so the request is consumed when the
+    /// column is removed and cleared by any intervening navigation. Only takes effect when `window`
+    /// is in the active column and there is a column to its left.
+    pub fn activate_prev_column_on_close(&mut self, window: &W::Id) {
+        if self.active_column_idx == 0 {
+            return;
+        }
+        if !self.columns[self.active_column_idx].contains(window) {
+            return;
+        }
+        self.activate_prev_column_on_removal = Some(self.view_offset.stationary());
+    }
+
     pub fn remove_column_by_idx(
         &mut self,
         column_idx: usize,

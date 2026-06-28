@@ -733,6 +733,12 @@ impl<W: LayoutElement> Workspace<W> {
         }
     }
 
+    /// Requests that closing `window` focuses the column to its left (see
+    /// [`ScrollingSpace::activate_prev_column_on_close`]). A no-op for floating windows.
+    pub fn activate_prev_column_on_close(&mut self, window: &W::Id) {
+        self.scrolling.activate_prev_column_on_close(window);
+    }
+
     pub fn remove_tile(&mut self, id: &W::Id, transaction: Transaction) -> RemovedTile<W> {
         let mut from_floating = false;
         let removed = if self.floating.has_window(id) {

@@ -1109,6 +1109,18 @@ impl<W: LayoutElement> Layout<W> {
         }
     }
 
+    /// Requests that the (eventual, client-driven) close of `window` focuses the column to its
+    /// left instead of the default. Takes effect only if `window` is the active window in a
+    /// scrolling layout with a column to its left; cleared by intervening navigation.
+    pub fn activate_prev_column_on_close(&mut self, window: &W::Id) {
+        for ws in self.workspaces_mut() {
+            if ws.has_window(window) {
+                ws.activate_prev_column_on_close(window);
+                return;
+            }
+        }
+    }
+
     pub fn remove_window(
         &mut self,
         window: &W::Id,

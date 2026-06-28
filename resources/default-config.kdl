@@ -398,6 +398,8 @@ binds {
     // or do a four-finger swipe up on a touchpad.
     Mod+O repeat=false { toggle-overview; }
 
+    // Pass focus="left" to focus the column to the left after closing,
+    // instead of the default (the column that takes the closed window's place).
     Mod+Q repeat=false { close-window; }
 
     Mod+Left  { focus-column-left; }

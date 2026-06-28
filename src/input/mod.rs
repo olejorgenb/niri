@@ -9,7 +9,7 @@ use input::event::gesture::GestureEventCoordinates as _;
 use niri_config::{
     Action, Bind, Binds, Config, Key, ModKey, Modifiers, MruDirection, SwitchBinds, Trigger,
 };
-use niri_ipc::LayoutSwitchTarget;
+use niri_ipc::{FocusAfterClose, LayoutSwitchTarget};
 use smithay::backend::input::{
     AbsolutePositionEvent, Axis, AxisSource, ButtonState, Device, DeviceCapability, Event,
     GestureBeginEvent, GestureEndEvent, GesturePinchUpdateEvent as _, GestureSwipeUpdateEvent as _,
@@ -857,15 +857,34 @@ impl State {
                     }
                 }
             }
-            Action::CloseWindow => {
-                if let Some(mapped) = self.niri.layout.focus() {
+            Action::CloseWindow(focus) => {
+                // Closing is client-driven: send_close() only requests it, and the window is
+                // removed from the layout later. Record the focus preference now so the removal
+                // path can honor it.
+                let window = self.niri.layout.focus().map(|mapped| {
                     mapped.toplevel().send_close();
+                    mapped.window.clone()
+                });
+                if focus == FocusAfterClose::Left {
+                    if let Some(window) = window {
+                        self.niri.layout.activate_prev_column_on_close(&window);
+                    }
                 }
             }
-            Action::CloseWindowById(id) => {
-                let window = self.niri.layout.windows().find(|(_, m)| m.id().get() == id);
-                if let Some((_, mapped)) = window {
-                    mapped.toplevel().send_close();
+            Action::CloseWindowById { id, focus } => {
+                let window = self
+                    .niri
+                    .layout
+                    .windows()
+                    .find(|(_, m)| m.id().get() == id)
+                    .map(|(_, mapped)| {
+                        mapped.toplevel().send_close();
+                        mapped.window.clone()
+                    });
+                if focus == FocusAfterClose::Left {
+                    if let Some(window) = window {
+                        self.niri.layout.activate_prev_column_on_close(&window);
+                    }
                 }
             }
             Action::FullscreenWindow => {
@@ -5224,7 +5243,7 @@ mod tests {
                 trigger: Trigger::Keysym(close_keysym),
                 modifiers: Modifiers::COMPOSITOR | Modifiers::CTRL,
             },
-            action: Action::CloseWindow,
+            action: Action::CloseWindow(FocusAfterClose::Auto),
             repeat: true,
             cooldown: None,
             allow_when_locked: false,
@@ -5288,7 +5307,7 @@ mod tests {
         assert!(matches!(
             filter,
             FilterResult::Intercept(Some(Bind {
-                action: Action::CloseWindow,
+                action: Action::CloseWindow(FocusAfterClose::Auto),
                 ..
             }))
         ));
@@ -5322,7 +5341,7 @@ mod tests {
         assert!(matches!(
             filter,
             FilterResult::Intercept(Some(Bind {
-                action: Action::CloseWindow,
+                action: Action::CloseWindow(FocusAfterClose::Auto),
                 ..
             }))
         ));
@@ -5342,7 +5361,7 @@ mod tests {
         assert!(matches!(
             filter,
             FilterResult::Intercept(Some(Bind {
-                action: Action::CloseWindow,
+                action: Action::CloseWindow(FocusAfterClose::Auto),
                 ..
             }))
         ));
@@ -5389,7 +5408,7 @@ mod tests {
         assert!(matches!(
             filter,
             FilterResult::Intercept(Some(Bind {
-                action: Action::CloseWindow,
+                action: Action::CloseWindow(FocusAfterClose::Auto),
                 ..
             }))
         ));
@@ -5410,7 +5429,7 @@ mod tests {
                     trigger: Trigger::Keysym(Keysym::q),
                     modifiers: Modifiers::COMPOSITOR,
                 },
-                action: Action::CloseWindow,
+                action: Action::CloseWindow(FocusAfterClose::Auto),
                 repeat: true,
                 cooldown: None,
                 allow_when_locked: false,

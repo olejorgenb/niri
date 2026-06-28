@@ -455,6 +455,7 @@ enum Op {
         ws_name: usize,
     },
     CloseWindow(#[proptest(strategy = "1..=5usize")] usize),
+    ActivatePrevColumnOnClose(#[proptest(strategy = "1..=5usize")] usize),
     FullscreenWindow(#[proptest(strategy = "1..=5usize")] usize),
     SetFullscreenWindow {
         #[proptest(strategy = "1..=5usize")]
@@ -1069,6 +1070,9 @@ impl Op {
             Op::CloseWindow(id) => {
                 layout.remove_window(&id, Transaction::new());
             }
+            Op::ActivatePrevColumnOnClose(id) => {
+                layout.activate_prev_column_on_close(&id);
+            }
             Op::FullscreenWindow(id) => {
                 if !layout.has_window(&id) {
                     return;
@@ -1667,6 +1671,45 @@ fn check_ops_with_options(
     let mut layout = Layout::with_options(Clock::with_time(Duration::ZERO), options);
     check_ops_on_layout(&mut layout, ops);
     layout
+}
+
+#[test]
+fn close_window_focus_left_activates_previous_column() {
+    // Baseline: closing the middle column normally focuses the column that takes its place (the
+    // one to the right). The FocusColumnLeft also clears the spawn-time "focus previous" flag.
+    let layout = check_ops([
+        Op::AddOutput(0),
+        Op::AddWindow {
+            params: TestWindowParams::new(0),
+        },
+        Op::AddWindow {
+            params: TestWindowParams::new(1),
+        },
+        Op::AddWindow {
+            params: TestWindowParams::new(2),
+        },
+        Op::FocusColumnLeft,
+        Op::CloseWindow(1),
+    ]);
+    assert_eq!(layout.focus().map(|w| *w.id()), Some(2));
+
+    // With activate_prev_column_on_close requested first, the column to the left is focused.
+    let layout = check_ops([
+        Op::AddOutput(0),
+        Op::AddWindow {
+            params: TestWindowParams::new(0),
+        },
+        Op::AddWindow {
+            params: TestWindowParams::new(1),
+        },
+        Op::AddWindow {
+            params: TestWindowParams::new(2),
+        },
+        Op::FocusColumnLeft,
+        Op::ActivatePrevColumnOnClose(1),
+        Op::CloseWindow(1),
+    ]);
+    assert_eq!(layout.focus().map(|w| *w.id()), Some(0));
 }
 
 #[test]

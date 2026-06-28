@@ -340,6 +340,9 @@ pub enum Action {
         /// If `None`, uses the focused window.
         #[cfg_attr(feature = "clap", arg(long))]
         id: Option<u64>,
+        /// Which window to focus after closing.
+        #[cfg_attr(feature = "clap", arg(long, default_value = "auto"))]
+        focus: FocusAfterClose,
     },
     /// Toggle fullscreen on a window.
     #[cfg_attr(
@@ -1063,6 +1066,18 @@ pub enum LayoutSwitchTarget {
     Prev,
     /// The specific layout by index.
     Index(u8),
+}
+
+/// Which window to focus after closing a window.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub enum FocusAfterClose {
+    /// Keep niri's default behavior: focus the column that takes the closed window's place (the
+    /// one to the right), or the last column if the closed window was the last one.
+    #[default]
+    Auto,
+    /// Focus the column to the left of the closed window, if any.
+    Left,
 }
 
 /// How windows display in a column.
@@ -1911,6 +1926,18 @@ impl FromStr for ColumnDisplay {
             "normal" => Ok(Self::Normal),
             "tabbed" => Ok(Self::Tabbed),
             _ => Err(r#"invalid column display, can be "normal" or "tabbed""#),
+        }
+    }
+}
+
+impl FromStr for FocusAfterClose {
+    type Err = &'static str;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "auto" => Ok(Self::Auto),
+            "left" => Ok(Self::Left),
+            _ => Err(r#"invalid focus-after-close, can be "auto" or "left""#),
         }
     }
 }

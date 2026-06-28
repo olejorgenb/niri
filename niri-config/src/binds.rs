@@ -7,7 +7,8 @@ use bitflags::bitflags;
 use knuffel::errors::DecodeError;
 use miette::miette;
 use niri_ipc::{
-    ColumnDisplay, LayoutSwitchTarget, PositionChange, SizeChange, WorkspaceReferenceArg,
+    ColumnDisplay, FocusAfterClose, LayoutSwitchTarget, PositionChange, SizeChange,
+    WorkspaceReferenceArg,
 };
 use smithay::input::keyboard::keysyms::KEY_NoSymbol;
 use smithay::input::keyboard::xkb::{keysym_from_name, KEYSYM_CASE_INSENSITIVE, KEYSYM_NO_FLAGS};
@@ -145,9 +146,12 @@ pub enum Action {
         path: Option<String>,
     },
     ToggleKeyboardShortcutsInhibit,
-    CloseWindow,
+    CloseWindow(#[knuffel(property(name = "focus"), str, default)] FocusAfterClose),
     #[knuffel(skip)]
-    CloseWindowById(u64),
+    CloseWindowById {
+        id: u64,
+        focus: FocusAfterClose,
+    },
     FullscreenWindow,
     #[knuffel(skip)]
     FullscreenWindowById(u64),
@@ -436,8 +440,11 @@ impl From<niri_ipc::Action> for Action {
             niri_ipc::Action::ToggleKeyboardShortcutsInhibit {} => {
                 Self::ToggleKeyboardShortcutsInhibit
             }
-            niri_ipc::Action::CloseWindow { id: None } => Self::CloseWindow,
-            niri_ipc::Action::CloseWindow { id: Some(id) } => Self::CloseWindowById(id),
+            niri_ipc::Action::CloseWindow { id: None, focus } => Self::CloseWindow(focus),
+            niri_ipc::Action::CloseWindow {
+                id: Some(id),
+                focus,
+            } => Self::CloseWindowById { id, focus },
             niri_ipc::Action::FullscreenWindow { id: None } => Self::FullscreenWindow,
             niri_ipc::Action::FullscreenWindow { id: Some(id) } => Self::FullscreenWindowById(id),
             niri_ipc::Action::ToggleWindowedFullscreen { id: None } => {
