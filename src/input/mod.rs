@@ -639,8 +639,8 @@ impl State {
 
     /// Handles a key press while the IPC-driven window picker is open.
     ///
-    /// Keybindings are fixed for v1 (arrows / `h` / `l` / `Home` / `End` / `Space` / `Enter` /
-    /// `Esc`); honoring config binds is a later option.
+    /// Keybindings are fixed for v1 (arrows / `h` / `l` / `Tab` / `Shift+Tab` / `Home` / `End` /
+    /// `Space` / `Enter` / `Esc`); honoring config binds is a later option.
     fn handle_window_picker_key(&mut self, keysym: Keysym) {
         match keysym {
             Keysym::Escape => self.niri.cancel_window_picker(),
@@ -653,11 +653,11 @@ impl State {
                     self.niri.close_window_picker(true);
                 }
             }
-            Keysym::Left | Keysym::h => {
+            Keysym::Left | Keysym::h | Keysym::ISO_Left_Tab => {
                 self.niri.window_picker_ui.move_left();
                 self.niri.queue_redraw_window_picker_output();
             }
-            Keysym::Right | Keysym::l => {
+            Keysym::Right | Keysym::l | Keysym::Tab => {
                 self.niri.window_picker_ui.move_right();
                 self.niri.queue_redraw_window_picker_output();
             }
