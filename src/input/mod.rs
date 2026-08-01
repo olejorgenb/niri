@@ -491,6 +491,10 @@ impl State {
                         return FilterResult::Intercept(None);
                     }
 
+                    // Any release stops the picker's key repeat. Same simplification as the bind
+                    // repeat above: releasing one key stops a repeat started by another.
+                    window_picker::stop_key_repeat(&mut this.niri);
+
                     // On release, only intercept keys whose press we suppressed. Keys pressed
                     // before the picker opened (e.g. the Enter that launched it) must have their
                     // release forwarded, otherwise the client's pressed-key state desyncs and it

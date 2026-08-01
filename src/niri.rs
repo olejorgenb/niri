@@ -329,6 +329,9 @@ pub struct Niri {
     pub suppressed_buttons: HashSet<u32>,
     pub bind_cooldown_timers: HashMap<Key, RegistrationToken>,
     pub bind_repeat_timer: Option<RegistrationToken>,
+    /// Key repeat for the window picker, which intercepts keys before they can become binds and so
+    /// can't use `bind_repeat_timer`. Owned by `ui::window_picker`.
+    pub window_picker_repeat_timer: Option<RegistrationToken>,
     pub keyboard_focus: KeyboardFocus,
     pub layer_shell_on_demand_focus: Option<LayerSurface>,
     pub idle_inhibiting_surfaces: HashSet<WlSurface>,
@@ -2616,6 +2619,7 @@ impl Niri {
             suppressed_buttons: HashSet::new(),
             bind_cooldown_timers: HashMap::new(),
             bind_repeat_timer: Option::default(),
+            window_picker_repeat_timer: Option::default(),
             presentation_state,
             security_context_state,
             gamma_control_manager_state,
@@ -6522,6 +6526,7 @@ impl Niri {
             return;
         }
         self.queue_redraw_all();
+        crate::ui::window_picker::stop_key_repeat(self);
 
         let result = self.window_picker_ui.close(confirm);
         if let Some(tx) = self.pick_windows.take() {

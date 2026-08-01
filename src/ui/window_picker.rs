@@ -18,8 +18,10 @@ use std::cell::RefCell;
 use std::cmp::min;
 use std::collections::HashMap;
 use std::mem;
+use std::time::Duration;
 
 use anyhow::ensure;
+use calloop::timer::{TimeoutAction, Timer};
 use niri_config::{Color, Config, CornerRadius, GradientInterpolation};
 use niri_ipc::PickSelectMode;
 use pango::FontDescription;
@@ -502,59 +504,154 @@ impl WindowPickerUi {
 /// layouts), while `modified` drives text entry (it's the keysym the layout and modifiers actually
 /// produce).
 pub fn handle_key(state: &mut State, raw: Option<Keysym>, modified: Keysym, mods: ModifiersState) {
+    match dispatch_key(state, raw, modified, mods) {
+        KeyOutcome::Repeatable => start_key_repeat(state, raw, modified, mods),
+        // A key that ended the pick, or did nothing, also ends any repeat in flight.
+        KeyOutcome::Final | KeyOutcome::Ignored => stop_key_repeat(&mut state.niri),
+    }
+}
+
+/// What a keypress did, which decides whether holding the key repeats it.
+enum KeyOutcome {
+    /// Nothing happened, so there's nothing to repeat.
+    Ignored,
+    /// The picker is still open and holding the key should keep applying the effect.
+    Repeatable,
+    /// The key ended the pick, or must otherwise fire once per press.
+    Final,
+}
+
+fn dispatch_key(
+    state: &mut State,
+    raw: Option<Keysym>,
+    modified: Keysym,
+    mods: ModifiersState,
+) -> KeyOutcome {
     // AltGr and friends are part of typing, so only Ctrl/Alt/Super suppress text entry.
     let is_command = mods.ctrl || mods.alt || mods.logo;
 
-    if is_command {
+    let outcome = if is_command {
         match raw {
-            // Ctrl+Space does what plain Space used to, now that Space types.
+            // Ctrl+Space does what plain Space used to, now that Space types. Neither confirming
+            // nor toggling is meaningful to repeat.
             Some(Keysym::space) if mods.ctrl => {
                 if state.niri.window_picker_ui.mode() == Some(PickSelectMode::Multi) {
                     state.niri.window_picker_ui.toggle_current();
                 } else {
                     state.niri.close_window_picker(true);
-                    return;
+                    return KeyOutcome::Final;
                 }
+                KeyOutcome::Final
             }
-            Some(Keysym::u) if mods.ctrl => state.niri.window_picker_ui.clear_query(),
+            Some(Keysym::u) if mods.ctrl => {
+                state.niri.window_picker_ui.clear_query();
+                // Repeating a clear is a no-op, but it costs nothing to allow it.
+                KeyOutcome::Repeatable
+            }
             Some(Keysym::w) | Some(Keysym::BackSpace) if mods.ctrl => {
-                state.niri.window_picker_ui.delete_word()
+                state.niri.window_picker_ui.delete_word();
+                KeyOutcome::Repeatable
             }
-            _ => return,
+            _ => return KeyOutcome::Ignored,
         }
-
-        state.niri.queue_redraw_window_picker_output();
-        return;
-    }
-
-    match raw {
-        Some(Keysym::Escape) => {
-            state.niri.cancel_window_picker();
-            return;
+    } else {
+        match raw {
+            Some(Keysym::Escape) => {
+                state.niri.cancel_window_picker();
+                return KeyOutcome::Final;
+            }
+            Some(Keysym::Return) | Some(Keysym::KP_Enter) => {
+                state.niri.close_window_picker(true);
+                return KeyOutcome::Final;
+            }
+            Some(Keysym::Left) | Some(Keysym::ISO_Left_Tab) => {
+                state.niri.window_picker_ui.move_left();
+                KeyOutcome::Repeatable
+            }
+            Some(Keysym::Right) | Some(Keysym::Tab) => {
+                state.niri.window_picker_ui.move_right();
+                KeyOutcome::Repeatable
+            }
+            Some(Keysym::Home) => {
+                state.niri.window_picker_ui.first();
+                KeyOutcome::Repeatable
+            }
+            Some(Keysym::End) => {
+                state.niri.window_picker_ui.last();
+                KeyOutcome::Repeatable
+            }
+            Some(Keysym::BackSpace) => {
+                state.niri.window_picker_ui.delete_char();
+                KeyOutcome::Repeatable
+            }
+            _ => {
+                // Anything else that produces a printable character types into the query.
+                let Some(c) = modified.key_char().filter(|c| !c.is_control()) else {
+                    return KeyOutcome::Ignored;
+                };
+                state.niri.window_picker_ui.insert_char(c);
+                KeyOutcome::Repeatable
+            }
         }
-        Some(Keysym::Return) | Some(Keysym::KP_Enter) => {
-            state.niri.close_window_picker(true);
-            return;
-        }
-        Some(Keysym::Left) | Some(Keysym::ISO_Left_Tab) => {
-            state.niri.window_picker_ui.move_left();
-        }
-        Some(Keysym::Right) | Some(Keysym::Tab) => {
-            state.niri.window_picker_ui.move_right();
-        }
-        Some(Keysym::Home) => state.niri.window_picker_ui.first(),
-        Some(Keysym::End) => state.niri.window_picker_ui.last(),
-        Some(Keysym::BackSpace) => state.niri.window_picker_ui.delete_char(),
-        _ => {
-            // Anything else that produces a printable character types into the query.
-            let Some(c) = modified.key_char().filter(|c| !c.is_control()) else {
-                return;
-            };
-            state.niri.window_picker_ui.insert_char(c);
-        }
-    }
+    };
 
     state.niri.queue_redraw_window_picker_output();
+    outcome
+}
+
+/// Arms the picker's own key repeat for a keypress.
+///
+/// The picker intercepts keys before they can become binds, so `bind_repeat_timer` never sees them
+/// and this duplicates its timing. A separate timer costs a few lines but leaves `input`'s repeat
+/// path untouched, which is the cheaper trade for a fork to carry.
+fn start_key_repeat(
+    state: &mut State,
+    raw: Option<Keysym>,
+    modified: Keysym,
+    mods: ModifiersState,
+) {
+    stop_key_repeat(&mut state.niri);
+
+    let config = state.niri.config.borrow();
+    let config = &config.input.keyboard;
+
+    let repeat_rate = config.repeat_rate;
+    if repeat_rate == 0 {
+        return;
+    }
+    let repeat_duration = Duration::from_secs_f64(1. / f64::from(repeat_rate));
+
+    let repeat_timer = Timer::from_duration(Duration::from_millis(u64::from(config.repeat_delay)));
+
+    let token = state
+        .niri
+        .event_loop
+        .insert_source(repeat_timer, move |_, _, state| {
+            // Closing the picker stops the timer, so this guard is belt and braces. Drop the
+            // source rather than re-arming it, and clear the token so nothing tries to remove an
+            // already-removed source later.
+            if !state.niri.window_picker_ui.is_open() {
+                state.niri.window_picker_repeat_timer = None;
+                return TimeoutAction::Drop;
+            }
+
+            dispatch_key(state, raw, modified, mods);
+            TimeoutAction::ToDuration(repeat_duration)
+        })
+        .unwrap();
+
+    state.niri.window_picker_repeat_timer = Some(token);
+}
+
+/// Stops the picker's key repeat, if one is in flight.
+///
+/// Must be called when the picker closes as well as on key release: a window vanishing can cancel
+/// the pick while a key is still held, and that release then takes the normal path rather than the
+/// picker's.
+pub fn stop_key_repeat(niri: &mut Niri) {
+    if let Some(token) = niri.window_picker_repeat_timer.take() {
+        niri.event_loop.remove(token);
+    }
 }
 
 impl ViewPos {
