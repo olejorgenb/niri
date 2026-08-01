@@ -31,13 +31,14 @@ use smithay::backend::renderer::element::utils::{
 use smithay::backend::renderer::element::Kind;
 use smithay::backend::renderer::gles::{GlesRenderer, GlesTexture};
 use smithay::backend::renderer::Color32F;
+use smithay::input::keyboard::{Keysym, ModifiersState};
 use smithay::output::Output;
 use smithay::utils::{Logical, Point, Rectangle, Scale, Size, Transform};
 
 use crate::animation::{Animation, Clock};
 use crate::layout::focus_ring::{FocusRing, FocusRingRenderElement};
 use crate::layout::{LayoutElement as _, LayoutElementRenderElement};
-use crate::niri::Niri;
+use crate::niri::{Niri, State};
 use crate::niri_render_elements;
 use crate::render_helpers::border::BorderRenderElement;
 use crate::render_helpers::clipped_surface::ClippedSurfaceRenderElement;
@@ -481,6 +482,79 @@ impl WindowPickerUi {
             SolidColorRenderElement::from_buffer(buffer, Point::new(0., 0.), 1., Kind::Unspecified),
         ));
     }
+}
+
+// -- Keyboard handling ------------------------------------------------------------------------
+//
+// The picker's binds live here rather than in `input`, both to keep them next to the state they
+// drive and to keep this fork's footprint in `input/mod.rs` down to the intercept branch that
+// calls in here. Everything below this point would be the seam if the text field ever grows a
+// second consumer and moves to its own module.
+
+/// Handles a key press while the IPC-driven window picker is open.
+///
+/// Keybindings are fixed for v1 (arrows / `Tab` / `Shift+Tab` / `Home` / `End` / `Enter` / `Esc`,
+/// plus `Ctrl+Space` to toggle in multi mode); honoring config binds is a later option. Every
+/// other printable key types into the search query, which is why there are no plain letter binds
+/// here and why `Space` no longer confirms.
+///
+/// `raw` drives the binds (it's the Latin-layout keysym, so navigation works on non-Latin
+/// layouts), while `modified` drives text entry (it's the keysym the layout and modifiers actually
+/// produce).
+pub fn handle_key(state: &mut State, raw: Option<Keysym>, modified: Keysym, mods: ModifiersState) {
+    // AltGr and friends are part of typing, so only Ctrl/Alt/Super suppress text entry.
+    let is_command = mods.ctrl || mods.alt || mods.logo;
+
+    if is_command {
+        match raw {
+            // Ctrl+Space does what plain Space used to, now that Space types.
+            Some(Keysym::space) if mods.ctrl => {
+                if state.niri.window_picker_ui.mode() == Some(PickSelectMode::Multi) {
+                    state.niri.window_picker_ui.toggle_current();
+                } else {
+                    state.niri.close_window_picker(true);
+                    return;
+                }
+            }
+            Some(Keysym::u) if mods.ctrl => state.niri.window_picker_ui.clear_query(),
+            Some(Keysym::w) | Some(Keysym::BackSpace) if mods.ctrl => {
+                state.niri.window_picker_ui.delete_word()
+            }
+            _ => return,
+        }
+
+        state.niri.queue_redraw_window_picker_output();
+        return;
+    }
+
+    match raw {
+        Some(Keysym::Escape) => {
+            state.niri.cancel_window_picker();
+            return;
+        }
+        Some(Keysym::Return) | Some(Keysym::KP_Enter) => {
+            state.niri.close_window_picker(true);
+            return;
+        }
+        Some(Keysym::Left) | Some(Keysym::ISO_Left_Tab) => {
+            state.niri.window_picker_ui.move_left();
+        }
+        Some(Keysym::Right) | Some(Keysym::Tab) => {
+            state.niri.window_picker_ui.move_right();
+        }
+        Some(Keysym::Home) => state.niri.window_picker_ui.first(),
+        Some(Keysym::End) => state.niri.window_picker_ui.last(),
+        Some(Keysym::BackSpace) => state.niri.window_picker_ui.delete_char(),
+        _ => {
+            // Anything else that produces a printable character types into the query.
+            let Some(c) = modified.key_char().filter(|c| !c.is_control()) else {
+                return;
+            };
+            state.niri.window_picker_ui.insert_char(c);
+        }
+    }
+
+    state.niri.queue_redraw_window_picker_output();
 }
 
 impl ViewPos {
