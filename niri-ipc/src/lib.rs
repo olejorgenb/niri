@@ -547,6 +547,17 @@ pub enum Action {
     },
     /// Focus the previous workspace.
     FocusWorkspacePrevious {},
+    /// Activate a workspace by reference (id or name) without focusing its output.
+    ///
+    /// If the workspace is on the focused output, it will also become focused.
+    ///
+    /// This action is IPC-only: it needs an id or a name reference to be useful, and neither the
+    /// CLI nor the config binds can express an id reference.
+    #[cfg_attr(feature = "clap", command(skip))]
+    ActivateWorkspace {
+        /// Reference (id or name) of the workspace to activate.
+        reference: WorkspaceReferenceArg,
+    },
     /// Move the focused window to the workspace below.
     MoveWindowToWorkspaceDown {
         /// Whether the focus should follow the target workspace.

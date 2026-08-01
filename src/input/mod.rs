@@ -1581,6 +1581,33 @@ impl State {
                     self.niri.queue_redraw_all();
                 }
             }
+            Action::ActivateWorkspace(reference) => {
+                if let Some((mut output, index)) =
+                    self.niri.find_output_and_workspace_index(reference)
+                {
+                    if let Some(active) = self.niri.layout.active_output() {
+                        if output.as_ref() == Some(active) {
+                            output = None;
+                        }
+                    }
+
+                    if let Some(output) = output {
+                        // Activate the workspace on its own output, leaving the focus alone.
+                        if let Some(monitor) = self.niri.layout.monitor_for_output_mut(&output) {
+                            monitor.switch_workspace(index);
+                        }
+                    } else {
+                        // The workspace is on the focused output, so it also becomes focused. No
+                        // mouse warp and no auto-back-and-forth: assuming the layer-shell bar
+                        // workspaces use-case.
+                        self.niri.layout.switch_workspace(index);
+                        self.niri.layer_shell_on_demand_focus = None;
+                    }
+
+                    // FIXME: granular
+                    self.niri.queue_redraw_all();
+                }
+            }
             Action::FocusWorkspacePrevious => {
                 self.niri.layout.switch_workspace_previous();
                 self.maybe_warp_cursor_to_focus();
