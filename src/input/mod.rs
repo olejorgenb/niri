@@ -482,9 +482,7 @@ impl State {
                 // The IPC-driven window picker is modal and owns all keyboard input while open.
                 if this.niri.window_picker_ui.is_open() {
                     if pressed {
-                        if let Some(raw) = raw {
-                            this.handle_window_picker_key(raw);
-                        }
+                        this.handle_window_picker_key(raw, modified, *mods);
                         // Suppress so the matching release is intercepted too (even if this key
                         // just closed the picker).
                         this.niri.suppressed_keys.insert(key_code);
@@ -639,38 +637,71 @@ impl State {
 
     /// Handles a key press while the IPC-driven window picker is open.
     ///
-    /// Keybindings are fixed for v1 (arrows / `h` / `l` / `Tab` / `Shift+Tab` / `Home` / `End` /
-    /// `Space` / `Enter` / `Esc`); honoring config binds is a later option.
-    fn handle_window_picker_key(&mut self, keysym: Keysym) {
-        match keysym {
-            Keysym::Escape => self.niri.cancel_window_picker(),
-            Keysym::Return => self.niri.close_window_picker(true),
-            Keysym::space => {
-                if self.niri.window_picker_ui.mode() == Some(niri_ipc::PickSelectMode::Multi) {
-                    self.niri.window_picker_ui.toggle_current();
-                    self.niri.queue_redraw_window_picker_output();
-                } else {
-                    self.niri.close_window_picker(true);
+    /// Keybindings are fixed for v1 (arrows / `Tab` / `Shift+Tab` / `Home` / `End` / `Enter` /
+    /// `Esc`, plus `Ctrl+Space` to toggle in multi mode); honoring config binds is a later option.
+    /// Every other printable key types into the search query, which is why there are no plain
+    /// letter binds here and why `Space` no longer confirms.
+    ///
+    /// `raw` drives the binds (it's the Latin-layout keysym, so navigation works on non-Latin
+    /// layouts), while `modified` drives text entry (it's the keysym the layout and modifiers
+    /// actually produce).
+    fn handle_window_picker_key(
+        &mut self,
+        raw: Option<Keysym>,
+        modified: Keysym,
+        mods: ModifiersState,
+    ) {
+        // AltGr and friends are part of typing, so only Ctrl/Alt/Super suppress text entry.
+        let is_command = mods.ctrl || mods.alt || mods.logo;
+
+        if is_command {
+            match raw {
+                // Ctrl+Space does what plain Space used to, now that Space types.
+                Some(Keysym::space) if mods.ctrl => {
+                    if self.niri.window_picker_ui.mode() == Some(niri_ipc::PickSelectMode::Multi) {
+                        self.niri.window_picker_ui.toggle_current();
+                    } else {
+                        self.niri.close_window_picker(true);
+                        return;
+                    }
                 }
+                Some(Keysym::u) if mods.ctrl => self.niri.window_picker_ui.clear_query(),
+                Some(Keysym::w) if mods.ctrl => self.niri.window_picker_ui.delete_word(),
+                _ => return,
             }
-            Keysym::Left | Keysym::h | Keysym::ISO_Left_Tab => {
-                self.niri.window_picker_ui.move_left();
-                self.niri.queue_redraw_window_picker_output();
-            }
-            Keysym::Right | Keysym::l | Keysym::Tab => {
-                self.niri.window_picker_ui.move_right();
-                self.niri.queue_redraw_window_picker_output();
-            }
-            Keysym::Home => {
-                self.niri.window_picker_ui.first();
-                self.niri.queue_redraw_window_picker_output();
-            }
-            Keysym::End => {
-                self.niri.window_picker_ui.last();
-                self.niri.queue_redraw_window_picker_output();
-            }
-            _ => {}
+
+            self.niri.queue_redraw_window_picker_output();
+            return;
         }
+
+        match raw {
+            Some(Keysym::Escape) => {
+                self.niri.cancel_window_picker();
+                return;
+            }
+            Some(Keysym::Return) | Some(Keysym::KP_Enter) => {
+                self.niri.close_window_picker(true);
+                return;
+            }
+            Some(Keysym::Left) | Some(Keysym::ISO_Left_Tab) => {
+                self.niri.window_picker_ui.move_left();
+            }
+            Some(Keysym::Right) | Some(Keysym::Tab) => {
+                self.niri.window_picker_ui.move_right();
+            }
+            Some(Keysym::Home) => self.niri.window_picker_ui.first(),
+            Some(Keysym::End) => self.niri.window_picker_ui.last(),
+            Some(Keysym::BackSpace) => self.niri.window_picker_ui.delete_char(),
+            _ => {
+                // Anything else that produces a printable character types into the query.
+                let Some(c) = modified.key_char().filter(|c| !c.is_control()) else {
+                    return;
+                };
+                self.niri.window_picker_ui.insert_char(c);
+            }
+        }
+
+        self.niri.queue_redraw_window_picker_output();
     }
 
     pub fn handle_bind(&mut self, bind: Bind) {
