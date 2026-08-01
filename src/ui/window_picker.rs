@@ -108,6 +108,10 @@ const QUERY_MARGIN: f64 = 32.;
 /// Suffix appended to the query line when nothing matches it.
 const NO_MATCHES_SUFFIX: &str = "  (no matches)";
 
+/// Caret drawn at the insertion point. Steady rather than blinking: blinking would mean driving
+/// redraws off a timer for a field that's only on screen while the picker is.
+const CARET: char = '▏';
+
 type PickerTexture = TextureBuffer<GlesTexture>;
 
 niri_render_elements! {
@@ -993,7 +997,11 @@ impl WindowPicker {
             return;
         }
 
+        // The caret goes between the query and the suffix, so it marks the insertion point rather
+        // than trailing the whole line. Being part of the same text run is what keeps that free:
+        // no measuring the query's width separately to position a bar after it.
         let mut text = self.query.clone();
+        text.push(CARET);
         if !self.has_matches() {
             text.push_str(NO_MATCHES_SUFFIX);
         }
