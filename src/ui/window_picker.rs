@@ -9,6 +9,10 @@
 //! to geometry, with title textures and selection borders), but the interaction model is different:
 //! there is an independent *cursor* (the highlighted tile) and *selection* (the chosen set), and
 //! the window list is fixed in caller order rather than sorted by focus timestamp.
+//!
+//! Typing filters the strip by window title (see [`WindowPicker::item_matches`]). Filtered-out
+//! items stay in `items` and keep their index; they are simply skipped when laying out and
+//! rendering, so ids, the selection and the caller order all survive an edit to the query.
 
 use std::cell::RefCell;
 use std::cmp::min;
@@ -46,6 +50,9 @@ use crate::utils::{
     output_size, round_logical_in_physical, to_physical_precise_round, with_toplevel_role,
 };
 use crate::window::mapped::MappedId;
+
+#[cfg(test)]
+mod tests;
 
 /// Windows up to this size don't get scaled further down.
 const PREVIEW_MIN_SIZE: f64 = 16.;
@@ -89,6 +96,15 @@ const SELECTED_FILL_COLOR: Color = Color::new_unpremul(0.3, 0.6, 1., 0.5);
 /// Font used to render the window titles / labels.
 const FONT: &str = "sans 14px";
 
+/// Font used to render the search query.
+const QUERY_FONT: &str = "sans 20px";
+
+/// Gap from the top of the output to the search query line.
+const QUERY_MARGIN: f64 = 32.;
+
+/// Suffix appended to the query line when nothing matches it.
+const NO_MATCHES_SUFFIX: &str = "  (no matches)";
+
 type PickerTexture = TextureBuffer<GlesTexture>;
 
 niri_render_elements! {
@@ -114,6 +130,9 @@ pub struct PickerInit {
     pub size: Size<i32, Logical>,
     pub label: Option<String>,
     pub color: Option<[u8; 4]>,
+    /// Window title as of open time. Only used for search matching; the displayed title is read
+    /// live from the toplevel role.
+    pub title: Option<String>,
 }
 
 pub struct WindowPickerUi {
@@ -136,6 +155,15 @@ struct WindowPicker {
 
     /// Toggled (chosen) ids, in selection order. Only used in multi mode.
     selected: Vec<MappedId>,
+
+    /// Live search query, as typed. Empty means no filtering.
+    query: String,
+
+    /// Lowercased whitespace-separated terms of `query`. Kept in sync by `query_changed()`.
+    query_terms: Vec<String>,
+
+    /// Cached texture for the query line.
+    query_texture: RefCell<TitleTexture>,
 
     /// Single- or multi-select.
     mode: PickSelectMode,
@@ -174,6 +202,9 @@ struct PickerItem {
 
     /// Cached size of the window (captured at open time).
     size: Size<i32, Logical>,
+
+    /// Lowercased text the search query matches against: the label, or the title at open time.
+    search_text: String,
 
     title_texture: RefCell<TitleTexture>,
     color_strip: RefCell<SolidColorBuffer>,
@@ -226,6 +257,9 @@ impl WindowPickerUi {
             items,
             cursor: 0,
             selected: Vec::new(),
+            query: String::new(),
+            query_terms: Vec::new(),
+            query_texture: Default::default(),
             mode,
             scale_override,
             output,
@@ -254,6 +288,8 @@ impl WindowPickerUi {
         }
 
         let ids = match picker.mode {
+            // A cursor sitting on a filtered-out item means nothing is pickable right now.
+            PickSelectMode::Single if !picker.item_matches(picker.cursor) => Vec::new(),
             PickSelectMode::Single => picker
                 .items
                 .get(picker.cursor)
@@ -269,10 +305,8 @@ impl WindowPickerUi {
             return;
         };
         picker.freeze_view = false;
-        if picker.cursor == 0 {
-            picker.cursor = picker.items.len() - 1;
-        } else {
-            picker.cursor -= 1;
+        if let Some(idx) = picker.next_match(false) {
+            picker.cursor = idx;
         }
     }
 
@@ -281,7 +315,9 @@ impl WindowPickerUi {
             return;
         };
         picker.freeze_view = false;
-        picker.cursor = (picker.cursor + 1) % picker.items.len();
+        if let Some(idx) = picker.next_match(true) {
+            picker.cursor = idx;
+        }
     }
 
     pub fn first(&mut self) {
@@ -289,7 +325,9 @@ impl WindowPickerUi {
             return;
         };
         picker.freeze_view = false;
-        picker.cursor = 0;
+        if let Some(idx) = (0..picker.items.len()).find(|idx| picker.item_matches(*idx)) {
+            picker.cursor = idx;
+        }
     }
 
     pub fn last(&mut self) {
@@ -297,7 +335,52 @@ impl WindowPickerUi {
             return;
         };
         picker.freeze_view = false;
-        picker.cursor = picker.items.len() - 1;
+        if let Some(idx) = (0..picker.items.len())
+            .rev()
+            .find(|idx| picker.item_matches(*idx))
+        {
+            picker.cursor = idx;
+        }
+    }
+
+    /// Appends a typed character to the search query.
+    pub fn insert_char(&mut self, c: char) {
+        self.update_query(|query| query.push(c));
+    }
+
+    /// Removes the last character from the search query.
+    pub fn delete_char(&mut self) {
+        self.update_query(|query| {
+            query.pop();
+        });
+    }
+
+    /// Removes the last word from the search query.
+    pub fn delete_word(&mut self) {
+        self.update_query(|query| {
+            // Trailing whitespace belongs to the word being deleted, otherwise this would only eat
+            // the space.
+            let trimmed = query.trim_end();
+            let start = trimmed
+                .char_indices()
+                .rev()
+                .find(|(_, c)| c.is_whitespace())
+                .map_or(0, |(idx, c)| idx + c.len_utf8());
+            query.truncate(start);
+        });
+    }
+
+    /// Clears the search query.
+    pub fn clear_query(&mut self) {
+        self.update_query(String::clear);
+    }
+
+    fn update_query(&mut self, f: impl FnOnce(&mut String)) {
+        let UiState::Open(picker) = &mut self.state else {
+            return;
+        };
+        f(&mut picker.query);
+        picker.query_changed();
     }
 
     /// Toggles the cursor item in/out of the selection (multi mode).
@@ -306,6 +389,10 @@ impl WindowPickerUi {
             return;
         };
         if picker.mode != PickSelectMode::Multi {
+            return;
+        }
+        // Nothing to toggle when the query filtered every item out.
+        if !picker.item_matches(picker.cursor) {
             return;
         }
         let id = picker.items[picker.cursor].id;
@@ -457,11 +544,21 @@ impl PickerItem {
             ..Default::default()
         });
 
+        // The label takes precedence over the title for display, so search the same text the user
+        // is actually looking at.
+        let search_text = init
+            .label
+            .as_deref()
+            .or(init.title.as_deref())
+            .unwrap_or_default()
+            .to_lowercase();
+
         Self {
             id: init.id,
             label: init.label,
             color: init.color,
             size: init.size,
+            search_text,
             title_texture: Default::default(),
             color_strip: RefCell::new(SolidColorBuffer::default()),
             fill: RefCell::new(fill),
@@ -523,7 +620,9 @@ impl PickerItem {
         if text.is_empty() {
             return None;
         }
-        self.title_texture.borrow_mut().get(renderer, &text, scale)
+        self.title_texture
+            .borrow_mut()
+            .get(renderer, &text, scale, FONT)
     }
 }
 
@@ -544,6 +643,71 @@ impl WindowPicker {
         }
     }
 
+    /// Whether the item at `idx` passes the current search query.
+    ///
+    /// Term order doesn't matter: every term must appear somewhere in the item's text, so
+    /// `"world hello"` matches `"this is a hello welcome world"`. An out-of-range index never
+    /// matches.
+    fn item_matches(&self, idx: usize) -> bool {
+        let Some(item) = self.items.get(idx) else {
+            return false;
+        };
+        self.query_terms
+            .iter()
+            .all(|term| item.search_text.contains(term))
+    }
+
+    fn has_matches(&self) -> bool {
+        (0..self.items.len()).any(|idx| self.item_matches(idx))
+    }
+
+    /// Index of the next matching item in the given direction, wrapping around.
+    ///
+    /// Returns the cursor itself when it's the only match, and `None` when nothing matches.
+    fn next_match(&self, forward: bool) -> Option<usize> {
+        let len = self.items.len();
+        (1..=len).find_map(|dist| {
+            let idx = if forward {
+                (self.cursor + dist) % len
+            } else {
+                (self.cursor + len - dist) % len
+            };
+            self.item_matches(idx).then_some(idx)
+        })
+    }
+
+    /// Updates the derived match state after `query` changed.
+    fn query_changed(&mut self) {
+        self.query_terms = self
+            .query
+            .split_whitespace()
+            .map(str::to_lowercase)
+            .collect();
+
+        // Filtering moves the thumbnails around, so pan the cursor back into view even if the
+        // pointer had frozen the view earlier.
+        self.freeze_view = false;
+        self.fix_up_cursor();
+    }
+
+    /// Moves the cursor back onto a matching item.
+    ///
+    /// Prefers the match nearest the current cursor, so narrowing the query doesn't throw the
+    /// selection across the strip. Leaves the cursor where it is when nothing matches: it becomes
+    /// valid again as soon as the query is widened.
+    fn fix_up_cursor(&mut self) {
+        if self.item_matches(self.cursor) {
+            return;
+        }
+
+        let nearest = (0..self.items.len())
+            .filter(|idx| self.item_matches(*idx))
+            .min_by_key(|idx| idx.abs_diff(self.cursor));
+        if let Some(idx) = nearest {
+            self.cursor = idx;
+        }
+    }
+
     fn gap(&self, scale: f64) -> f64 {
         let round = |logical: f64| round_logical_in_physical(scale, logical);
         let padding = round(PADDING) + round(CURSOR_BORDER);
@@ -551,7 +715,10 @@ impl WindowPicker {
     }
 
     /// Thumbnail geometries in absolute strip coordinates (before applying the view position).
-    fn thumbnails(&self) -> impl Iterator<Item = (&PickerItem, Rectangle<f64, Logical>)> {
+    ///
+    /// Items filtered out by the search query are skipped, so the strip closes up around them. The
+    /// yielded index is the item's index in `items`, not its position in the strip.
+    fn thumbnails(&self) -> impl Iterator<Item = (usize, &PickerItem, Rectangle<f64, Logical>)> {
         let output_size = output_size(&self.output);
         let scale = self.output.current_scale().fractional_scale();
         let round = move |logical: f64| round_logical_in_physical(scale, logical);
@@ -559,15 +726,19 @@ impl WindowPicker {
 
         let scale_override = self.scale_override;
         let mut x = 0.;
-        self.items.iter().map(move |item| {
-            let size = item.preview_size(output_size, scale, scale_override);
-            let y = round((output_size.h - size.h) / 2.);
+        self.items
+            .iter()
+            .enumerate()
+            .filter(|(idx, _)| self.item_matches(*idx))
+            .map(move |(idx, item)| {
+                let size = item.preview_size(output_size, scale, scale_override);
+                let y = round((output_size.h - size.h) / 2.);
 
-            let loc = Point::new(x, y);
-            x += size.w + gap;
+                let loc = Point::new(x, y);
+                x += size.w + gap;
 
-            (item, Rectangle::new(loc, size))
-        })
+                (idx, item, Rectangle::new(loc, size))
+            })
     }
 
     fn thumbnails_in_view(
@@ -578,15 +749,13 @@ impl WindowPicker {
         let round = move |logical: f64| round_logical_in_physical(scale, logical);
         let view_pos = round(self.view_pos.current());
 
-        self.thumbnails()
-            .enumerate()
-            .filter_map(move |(idx, (item, mut geo))| {
-                geo.loc.x -= view_pos;
-                if geo.loc.x + geo.size.w < 0. || output_size.w < geo.loc.x {
-                    return None;
-                }
-                Some((idx, item, geo))
-            })
+        self.thumbnails().filter_map(move |(idx, item, mut geo)| {
+            geo.loc.x -= view_pos;
+            if geo.loc.x + geo.size.w < 0. || output_size.w < geo.loc.x {
+                return None;
+            }
+            Some((idx, item, geo))
+        })
     }
 
     fn compute_view_pos(&self) -> f64 {
@@ -597,7 +766,7 @@ impl WindowPicker {
 
         let mut cursor_geo = Rectangle::default();
         let mut strip_width = 0.;
-        for (idx, (_, geo)) in self.thumbnails().enumerate() {
+        for (idx, _, geo) in self.thumbnails() {
             if idx == self.cursor {
                 cursor_geo = geo;
             }
@@ -626,6 +795,9 @@ impl WindowPicker {
     ) {
         let scale = self.output.current_scale().fractional_scale();
 
+        // Pushed first, so it stays on top of any thumbnail large enough to reach it.
+        self.render_query(ctx.r(), scale, push);
+
         for (idx, item, geo) in self.thumbnails_in_view() {
             let id = item.id;
             let Some((_, mapped)) = niri.layout.windows().find(|(_, m)| m.id() == id) else {
@@ -637,6 +809,51 @@ impl WindowPicker {
             let is_selected = self.selected.contains(&id);
             item.render(ctx.r(), mapped, geo, scale, is_cursor, is_selected, push);
         }
+    }
+
+    /// Draws the search query along the top of the output. Nothing is drawn for an empty query.
+    fn render_query<R: NiriRenderer>(
+        &self,
+        mut ctx: RenderCtx<R>,
+        scale: f64,
+        push: &mut dyn FnMut(WindowPickerUiRenderElement<R>),
+    ) {
+        if self.query.is_empty() {
+            return;
+        }
+
+        let mut text = self.query.clone();
+        if !self.has_matches() {
+            text.push_str(NO_MATCHES_SUFFIX);
+        }
+
+        let texture =
+            self.query_texture
+                .borrow_mut()
+                .get(ctx.as_gles().renderer, &text, scale, QUERY_FONT);
+        let Some(texture) = texture else {
+            return;
+        };
+
+        let output_size = output_size(&self.output);
+        let mut size = texture.logical_size();
+        size.w = f64::min(size.w, output_size.w);
+        let src = Rectangle::from_size(size);
+
+        let loc = Point::new((output_size.w - size.w) / 2., QUERY_MARGIN);
+        let loc = loc.to_physical_precise_round(scale).to_logical(scale);
+
+        let texture = TextureRenderElement::from_texture_buffer(
+            texture,
+            loc,
+            1.,
+            Some(src),
+            None,
+            Kind::Unspecified,
+        );
+        push(WindowPickerUiRenderElement::TextureElement(
+            PrimaryGpuTextureRenderElement(texture),
+        ));
     }
 
     fn item_under(&self, pos: Point<f64, Logical>) -> Option<usize> {
@@ -671,6 +888,8 @@ impl WindowPicker {
         if idx < self.cursor || (idx == self.cursor && self.cursor == self.items.len()) {
             self.cursor -= 1;
         }
+        // Removing the item the cursor landed on can leave it on a filtered-out one.
+        self.fix_up_cursor();
         false
     }
 }
@@ -881,11 +1100,13 @@ fn compute_view_offset(cur_x: f64, working_width: f64, new_col_x: f64, new_col_w
 }
 
 impl TitleTexture {
+    /// `font` is constant for any given cache instance, so it isn't part of the cache key.
     fn get(
         &mut self,
         renderer: &mut GlesRenderer,
         title: &str,
         scale: f64,
+        font: &str,
     ) -> Option<PickerTexture> {
         if self.title != title || self.scale != scale {
             self.texture = None;
@@ -894,7 +1115,7 @@ impl TitleTexture {
         }
 
         self.texture
-            .get_or_insert_with(|| generate_title_texture(renderer, title, scale).ok())
+            .get_or_insert_with(|| generate_title_texture(renderer, title, scale, font).ok())
             .clone()
     }
 }
@@ -903,10 +1124,11 @@ fn generate_title_texture(
     renderer: &mut GlesRenderer,
     title: &str,
     scale: f64,
+    font: &str,
 ) -> anyhow::Result<PickerTexture> {
     let _span = tracy_client::span!("window_picker::generate_title_texture");
 
-    let mut font = FontDescription::from_string(FONT);
+    let mut font = FontDescription::from_string(font);
     font.set_absolute_size(to_physical_precise_round(scale, font.size()));
 
     let surface = ImageSurface::create(cairo::Format::ARgb32, 0, 0)?;

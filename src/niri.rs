@@ -2033,6 +2033,7 @@ impl State {
         tx: async_channel::Sender<Option<Vec<MappedId>>>,
     ) {
         use crate::ui::window_picker::PickerInit;
+        use crate::utils::with_toplevel_role;
 
         // Cancel any ongoing pick before starting a new one.
         self.niri.cancel_window_picker();
@@ -2052,11 +2053,13 @@ impl State {
                 continue;
             };
             let decoration = decorations.remove(&id).unwrap_or_default();
+            let title = with_toplevel_role(mapped.toplevel(), |role| role.title.clone());
             items.push(PickerInit {
                 id: mapped.id(),
                 size: mapped.size(),
                 label: decoration.label,
                 color: decoration.color,
+                title,
             });
         }
 
