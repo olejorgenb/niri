@@ -666,7 +666,9 @@ impl State {
                     }
                 }
                 Some(Keysym::u) if mods.ctrl => self.niri.window_picker_ui.clear_query(),
-                Some(Keysym::w) if mods.ctrl => self.niri.window_picker_ui.delete_word(),
+                Some(Keysym::w) | Some(Keysym::BackSpace) if mods.ctrl => {
+                    self.niri.window_picker_ui.delete_word()
+                }
                 _ => return,
             }
 
