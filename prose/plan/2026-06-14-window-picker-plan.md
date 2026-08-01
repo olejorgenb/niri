@@ -1,6 +1,7 @@
 # Plan: generic in-niri window picker (`PickWindows`)
 
-Status: **proposed** (piri soft-fork feature). Pinned against niri `5d71d965` (piri branch).
+Status: **implemented** (piri soft-fork feature), M1–M3. Pinned against niri
+`5d71d965` (piri branch). See `## As built` at the end for deltas from this plan.
 
 ## Context for a fresh session
 
@@ -284,3 +285,69 @@ Wire `window_picker_ui` everywhere `window_mru_ui` is wired:
 - **M2**: multi-select + selection-order return + bottom color strip + labels.
 - **M3**: pointer interaction, animations polish, window-closed-during-pick
   handling.
+
+## As built
+
+M1–M3 shipped as planned; everything above is kept as the historical plan. This
+section records where reality diverged. **Where the two disagree, this section
+wins** — in particular the keybinding lists in `## Input handling` and
+`### Interaction model (resolved)` are stale.
+
+Landed in `a388cae8` (IPC), `d93190c0` (UI module), `faadf63c` (scale control),
+`5d346c7e` (Tab binds), then the search work in `9b7f4d0a`, `c0ab3c9b`,
+`45bd4c36`, `a542e779`.
+
+### Matched the plan
+
+The IPC shape, the deferred-reply dance, `KeyboardFocus::Picker`, the
+cursor-vs-selection split, selection-order return, empty-request handling, and
+the full mouse model (hover moves the cursor; left-click confirms in single mode
+and toggles in multi; click outside cancels) all landed as written.
+
+### Diverged
+
+- **Live title search**, not in the plan at all. Typing filters the strip;
+  whitespace-separated terms match order-insensitively against the label (else
+  the window title, snapshotted at open time), case-insensitively. Filtered-out
+  items keep their index in `items` and are skipped when laying out, so ids, the
+  multi-mode selection and caller order survive an edit to the query. The cursor
+  snaps to the nearest surviving match rather than jumping to the front. The
+  query renders as a centered line at the top with a steady caret; nothing is
+  drawn for an empty query.
+- **Keybindings**, reshaped by the search field. Superseding open question 4:
+  `Left`/`Right` and `Tab`/`Shift+Tab` move the cursor, `Home`/`End` jump to
+  first/last, `Enter` (and `KP_Enter`) confirms, `Esc` cancels. `h`/`l` are
+  **gone** — they can't coexist with typing. `Space` types a space, so
+  **`Ctrl+Space`** took over its old job (toggle in multi, confirm in single).
+  `BackSpace`, `Ctrl+BackSpace`, `Ctrl+W` and `Ctrl+U` edit the query. Binds are
+  still fixed, not config-driven.
+- **Key handling lives in `src/ui/window_picker.rs`**, not `src/input/mod.rs` as
+  the file-by-file table says. `input` keeps only the intercept branch that
+  forwards to `window_picker::handle_key(&mut State, ..)`. This was done for the
+  soft-fork posture: it took the fork's footprint in `input/mod.rs` — one of the
+  files upstream churns most — *below* where it started, 39 lines out for 3 in.
+- **The picker owns its own key repeat.** It intercepts keys before they can
+  become binds, so `bind_repeat_timer` never saw them and nothing repeated,
+  arrows included. `start_key_repeat`'s timing is duplicated rather than
+  generalized, deliberately: generalizing meant editing upstream's repeat path
+  and the `Niri` field behind it. Cost on shared files is one field
+  (`window_picker_repeat_timer`), one line in `close_window_picker`, and one in
+  the picker's release branch. Cancellation needs both hooks — a window vanishing
+  can cancel the pick while a key is still held, and that release then takes the
+  normal path rather than the picker's.
+- **IPC gained `scale`** (`faadf63c`): thumbnail size as a fraction of each
+  window's real size, `None` or `<= 0` meaning the default heuristic. Always
+  clamped to stay within the output.
+
+### Not done
+
+- **No shared thumbnail/title helper was lifted.** The optional
+  `src/ui/thumbnail.rs` extraction was declined; `window_picker.rs` carries its
+  own copies. Copying kept merge isolation, which is what the plan said to prefer
+  when extraction isn't cheap.
+- **No reusable text-input component.** The edit model and keysym dispatch are a
+  marked section at the end of `window_picker.rs` rather than their own module.
+  Deferred until a second consumer exists to define the API — notably whether it
+  needs a movable caret, which the picker structurally can't expose since it
+  binds `Left`/`Right`/`Home`/`End` to strip navigation.
+- **Config-driven binds** remain a later option, as originally scoped.
