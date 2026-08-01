@@ -568,12 +568,22 @@ fn dispatch_key(
                 state.niri.close_window_picker(true);
                 return KeyOutcome::Final;
             }
-            Some(Keysym::Left) | Some(Keysym::ISO_Left_Tab) => {
+            Some(Keysym::Left) => {
                 state.niri.window_picker_ui.move_left();
                 KeyOutcome::Repeatable
             }
-            Some(Keysym::Right) | Some(Keysym::Tab) => {
+            Some(Keysym::Right) => {
                 state.niri.window_picker_ui.move_right();
+                KeyOutcome::Repeatable
+            }
+            // Shift has to be read off `mods` here: `raw` is the level-0 keysym, so Shift+Tab
+            // arrives as a shifted `Tab` and never as `ISO_Left_Tab`.
+            Some(Keysym::Tab) => {
+                if mods.shift {
+                    state.niri.window_picker_ui.move_left();
+                } else {
+                    state.niri.window_picker_ui.move_right();
+                }
                 KeyOutcome::Repeatable
             }
             Some(Keysym::Home) => {
