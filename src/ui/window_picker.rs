@@ -546,7 +546,6 @@ fn dispatch_key(
             }
             Some(Keysym::u) if mods.ctrl => {
                 state.niri.window_picker_ui.clear_query();
-                // Repeating a clear is a no-op, but it costs nothing to allow it.
                 KeyOutcome::Repeatable
             }
             Some(Keysym::w) | Some(Keysym::BackSpace) if mods.ctrl => {
@@ -612,9 +611,9 @@ fn dispatch_key(
 
 /// Arms the picker's own key repeat for a keypress.
 ///
-/// The picker intercepts keys before they can become binds, so `bind_repeat_timer` never sees them
-/// and this duplicates its timing. A separate timer costs a few lines but leaves `input`'s repeat
-/// path untouched, which is the cheaper trade for a fork to carry.
+/// The picker intercepts keys before they can become binds, so `bind_repeat_timer` never sees
+/// them. Duplicating its timing rather than generalizing it is WET to improve rebaseability with
+/// upstream.
 fn start_key_repeat(
     state: &mut State,
     raw: Option<Keysym>,
@@ -638,9 +637,8 @@ fn start_key_repeat(
         .niri
         .event_loop
         .insert_source(repeat_timer, move |_, _, state| {
-            // Closing the picker stops the timer, so this guard is belt and braces. Drop the
-            // source rather than re-arming it, and clear the token so nothing tries to remove an
-            // already-removed source later.
+            // Every close path already stops the timer; this is a backstop. Clear the token as
+            // well as dropping the source, so nothing tries to remove it again later.
             if !state.niri.window_picker_ui.is_open() {
                 state.niri.window_picker_repeat_timer = None;
                 return TimeoutAction::Drop;
