@@ -492,10 +492,7 @@ impl WindowPickerUi {
 
 // -- Keyboard handling ------------------------------------------------------------------------
 //
-// The picker's binds live here rather than in `input`, both to keep them next to the state they
-// drive and to keep this fork's footprint in `input/mod.rs` down to the intercept branch that
-// calls in here. Everything below this point would be the seam if the text field ever grows a
-// second consumer and moves to its own module.
+// Kept next to the picker rather than in `input`: WET code to improve rebaseability with upstream.
 
 /// Handles a key press while the IPC-driven window picker is open.
 ///
