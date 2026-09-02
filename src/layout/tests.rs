@@ -1826,6 +1826,86 @@ fn operations_dont_panic() {
     }
 }
 
+/// Requested width (in logical pixels) of the window with the given id.
+fn requested_width(layout: &Layout<TestWindow>, id: usize) -> i32 {
+    let win = layout.windows().find(|(_, w)| *w.id() == id).unwrap().1;
+    win.requested_size().unwrap().w
+}
+
+#[test]
+fn fit_right_window_resizes_full_width_column() {
+    // A column made full-width via maximize-column (toggle_full_width) still reports a Normal
+    // sizing mode, so fit-right-window can shrink it back to a normal fixed-width column. Only
+    // genuinely distinct states (fullscreen / protocol-maximized) stay protected.
+    let mut layout = Layout::default();
+    check_ops_on_layout(
+        &mut layout,
+        [
+            Op::AddOutput(0),
+            Op::AddWindow {
+                params: TestWindowParams::new(0),
+            },
+            Op::AddWindow {
+                params: TestWindowParams::new(1),
+            },
+            // The newly added window is active; make the right column full-width via
+            // maximize-column.
+            Op::MaximizeColumn,
+            // The layout works off the *actual* window sizes, so without an ack the right column
+            // stays 100 px wide, still fits, and fit-right-window is a no-op for unrelated
+            // reasons.
+            Op::Communicate(0),
+            Op::Communicate(1),
+            // Fit-right-window acts on the column right of the active one, so focus the left.
+            Op::FocusColumnLeft,
+        ],
+    );
+
+    // The right column is full-width: the 1280 px output minus a gap on either side.
+    assert_eq!(requested_width(&layout, 1), 1248);
+
+    check_ops_on_layout(&mut layout, [Op::FitRightWindow]);
+
+    // Shrunk so its right edge sits one gap inside the viewport right edge: the view starts one
+    // gap left of the 100 px-wide left column, so the right column spans 116..1248 of 1264.
+    assert_eq!(requested_width(&layout, 1), 1132);
+}
+
+#[test]
+fn fit_left_window_resizes_full_width_column() {
+    // Symmetric case for fit-left-window (mirrors the right-column case).
+    let mut layout = Layout::default();
+    check_ops_on_layout(
+        &mut layout,
+        [
+            Op::AddOutput(0),
+            Op::AddWindow {
+                params: TestWindowParams::new(0),
+            },
+            Op::AddWindow {
+                params: TestWindowParams::new(1),
+            },
+            Op::FocusColumnLeft,
+            // Make the left column full-width.
+            Op::MaximizeColumn,
+            // Let the windows ack, so the layout sees the full-width column (see the right-column
+            // test).
+            Op::Communicate(0),
+            Op::Communicate(1),
+            // Focus the right column so the full-width column has a neighbor to its right.
+            Op::FocusColumnRight,
+        ],
+    );
+
+    assert_eq!(requested_width(&layout, 0), 1248);
+
+    check_ops_on_layout(&mut layout, [Op::FitLeftWindow]);
+
+    // Shrunk so its left edge sits one gap inside the viewport left edge; focusing right scrolled
+    // the view by just enough to fit the 100 px-wide right column plus its gap.
+    assert_eq!(requested_width(&layout, 0), 1132);
+}
+
 #[test]
 fn operations_from_starting_state_dont_panic() {
     if std::env::var_os("RUN_SLOW_TESTS").is_none() {

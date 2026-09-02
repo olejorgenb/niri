@@ -2886,7 +2886,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         }
 
         let right_col = &self.columns[right_idx];
-        if !right_col.pending_sizing_mode().is_normal() || right_col.is_full_width {
+        if !right_col.pending_sizing_mode().is_normal() {
             return;
         }
 
@@ -2923,7 +2923,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         let left_idx = self.active_column_idx - 1;
 
         let left_col = &self.columns[left_idx];
-        if !left_col.pending_sizing_mode().is_normal() || left_col.is_full_width {
+        if !left_col.pending_sizing_mode().is_normal() {
             return;
         }
 
