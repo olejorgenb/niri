@@ -5,6 +5,32 @@ niri `4ac964d6` (piri branch). Intended to be filed/championed upstream
 (niri-wm/niri); carried as a piri fork patch in the meantime — see
 `## piri fork note`.
 
+## Status update 2026-09-16
+
+Still unbuilt in piri (`rg allow.self.activation src niri-config` is empty at
+`110c556d`). The anchors below were re-checked: `token_created` is at
+`src/handlers/mod.rs:778`, the global-flag short-circuit at `:799`,
+`request_activation` at `:818`.
+
+Two developments on the Zed side, neither of which removes the need for this
+rule:
+
+- Upstream Zed `7c3160b7bf` (2026-06-29) makes gpui redeem an
+  `XDG_ACTIVATION_TOKEN` from the environment on a **fresh instance's first
+  window**. That covers launcher/spawn cold-launches. It does nothing for the
+  case this request is about: a **running** instance asked to open a file from
+  a terminal, which still self-mints with a stale serial and is rejected here.
+- Zed's Wayland `activate()` is now `request_activation(intent)`; the `Focus`
+  intent still calls `set_surface` on the token, which this design depends on
+  (design fact 2 below). The `Urgency` intent omits the serial and is handled by
+  niri's existing urgency-only path, unaffected by this rule.
+
+Observed trigger the same day: `zed DIR FILE` from kitty, with zed's
+`cli_default_open_behavior: "existing_window"`, added `DIR` to an existing zed
+window on another niri workspace and self-activated it. niri rejected the
+activation, so nothing switched and the file appeared to open nowhere. This rule
+would have made niri switch to that window and focus it.
+
 ## Summary
 
 Add a **window-rule property** that lets matched windows have their
