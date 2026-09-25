@@ -44,9 +44,9 @@ of windows you switch between.
 
 The same windows also shouldn't take focus during normal navigation. Today a
 separator column (`niro-widget sep`) is a focus stop: `focus-column-right`
-lands on it and the user has to step past it. That idea is only noted so far
-(niro `prose/plan/2026-06-20-niro-zen.md:54`: "a focus-skip window rule so pads
-can't be Tab'd into"); there is no request for it yet.
+lands on it and the user has to step past it. That is requested separately in
+`2026-09-25-skip-window-in-focus-navigation.md`. The broader "widget window"
+question behind both is in `prose/idea/2026-09-25-widget-windows.md`.
 
 This request is deliberately **orthogonal** to focus-skip: separate rules,
 each useful alone. A label stacked above a tab group usually wants both.
@@ -139,7 +139,7 @@ If *every* tile is exempt (or none is), the column behaves exactly as today.
 
 The two properties are separate on purpose:
 
-| | `exclude-from-tabs` | focus-skip (future) |
+| | `exclude-from-tabs` | `skip-navigation` |
 |---|---|---|
 | label in a column | yes | yes |
 | `sep` column | n/a (own column) | yes |
