@@ -147,6 +147,11 @@ and only after A–C show what's needed.**
 - **Owner keys.** Should contributions be keyed (`--key niro-dock`) so two
   independent tools on the same side sum rather than overwrite? v1: a single
   slot per scope; add keys if a second client ever shows up.
+- **Peek instead of 0.** niri-sidebar hides its stack by sliding it
+  off-screen and leaving a thin "peek" visible. A hidden dock could do the
+  same: shrink the strut to the peek width instead of 0, so the edge strip
+  stays clickable and doesn't cover tiled windows. niri's off-screen minimum
+  gets in the way: see `2026-09-26-floating-min-on-screen-rule.md`.
 - **Relative values.** `--left 25%` would mirror proportional column widths.
   v1: logical pixels only, like config struts.
 - **Naming.** `set-struts` matches the config key. Alternatives:
