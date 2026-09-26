@@ -56,6 +56,7 @@ window-rule {
     // block-out-from "screen-capture"
     variable-refresh-rate true
     default-column-display "tabbed"
+    column-insertion-position "top"
     default-floating-position x=100 y=200 relative-to="bottom-left"
     scroll-factor 0.75
 
@@ -636,6 +637,27 @@ window-rule {
     variable-refresh-rate true
 }
 ```
+
+#### `column-insertion-position`
+
+<sup>Since: next release</sup>
+
+Set the insertion position for [`move-window-to-column-left` and `move-window-to-column-right`](./Configuration:-Key-Bindings.md#move-window-to-column-left-move-window-to-column-right):
+
+- `"top"`: insert at the top of the destination column (first tab in a tabbed column).
+- `"bottom"`: insert at the bottom (last tab).
+
+```kdl
+window-rule {
+    match app-id="Alacritty"
+    column-insertion-position "top"
+}
+```
+
+Without this rule, these actions infer a preference from the window's top/bottom position before moving.
+The preference is retained while the window is alone or in the middle of a column; a window without a preference goes to the bottom.
+The rule overrides this inferred preference and is read each time the action runs, so changes apply to existing windows too.
+It does not continuously reorder windows or affect where new windows open.
 
 #### `default-column-display`
 

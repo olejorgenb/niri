@@ -475,6 +475,10 @@ pub enum Action {
     MoveWindowDown {},
     /// Move the focused window up in a column.
     MoveWindowUp {},
+    /// Move the focused window into the column to the left, or a new column at the edge.
+    MoveWindowToColumnLeft {},
+    /// Move the focused window into the column to the right, or a new column at the edge.
+    MoveWindowToColumnRight {},
     /// Move the focused window down in a column or to the workspace below.
     MoveWindowDownOrToWorkspaceDown {},
     /// Move the focused window up in a column or to the workspace above.

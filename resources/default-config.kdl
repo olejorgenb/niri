@@ -547,6 +547,10 @@ binds {
     Mod+BracketLeft  { consume-or-expel-window-left; }
     Mod+BracketRight { consume-or-expel-window-right; }
 
+    // Move directly into the neighboring column, or into a new column at the edge.
+    // Mod+Ctrl+BracketLeft  { move-window-to-column-left; }
+    // Mod+Ctrl+BracketRight { move-window-to-column-right; }
+
     // Consume one window from the right to the bottom of the focused column.
     Mod+Comma  { consume-window-into-column; }
     // Expel the bottom window from the focused column to the right.

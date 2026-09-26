@@ -203,6 +203,8 @@ pub enum Action {
     },
     MoveWindowDown,
     MoveWindowUp,
+    MoveWindowToColumnLeft,
+    MoveWindowToColumnRight,
     MoveWindowDownOrToWorkspaceDown,
     MoveWindowUpOrToWorkspaceUp,
     ConsumeOrExpelWindowLeft,
@@ -498,6 +500,8 @@ impl From<niri_ipc::Action> for Action {
             }
             niri_ipc::Action::MoveWindowDown {} => Self::MoveWindowDown,
             niri_ipc::Action::MoveWindowUp {} => Self::MoveWindowUp,
+            niri_ipc::Action::MoveWindowToColumnLeft {} => Self::MoveWindowToColumnLeft,
+            niri_ipc::Action::MoveWindowToColumnRight {} => Self::MoveWindowToColumnRight,
             niri_ipc::Action::MoveWindowDownOrToWorkspaceDown {} => {
                 Self::MoveWindowDownOrToWorkspaceDown
             }

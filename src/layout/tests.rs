@@ -15,6 +15,7 @@ use super::*;
 
 mod animations;
 mod fullscreen;
+mod move_window_to_column;
 
 impl<W: LayoutElement> Default for Layout<W> {
     fn default() -> Self {
@@ -348,10 +349,15 @@ prop_compose! {
     fn arbitrary_rules()(
         focus_ring in arbitrary_focus_ring(),
         border in arbitrary_border(),
+        column_insertion_position in prop::option::of(prop_oneof![
+            Just(niri_config::ColumnInsertionPosition::Top),
+            Just(niri_config::ColumnInsertionPosition::Bottom),
+        ]),
     ) -> ResolvedWindowRules {
         ResolvedWindowRules {
             focus_ring,
             border,
+            column_insertion_position,
             ..ResolvedWindowRules::default()
         }
     }
@@ -503,6 +509,7 @@ enum Op {
     },
     MoveWindowDown,
     MoveWindowUp,
+    MoveWindowToColumn(#[proptest(strategy = "arbitrary_scroll_direction()")] ScrollDirection),
     MoveWindowDownOrToWorkspaceDown,
     MoveWindowUpOrToWorkspaceUp,
     ConsumeOrExpelWindowLeft {
@@ -1175,6 +1182,7 @@ impl Op {
             }
             Op::MoveWindowDown => layout.move_down(),
             Op::MoveWindowUp => layout.move_up(),
+            Op::MoveWindowToColumn(direction) => layout.move_window_to_column(direction),
             Op::MoveWindowDownOrToWorkspaceDown => layout.move_down_or_to_workspace_down(),
             Op::MoveWindowUpOrToWorkspaceUp => layout.move_up_or_to_workspace_up(),
             Op::ConsumeOrExpelWindowLeft { id } => {
@@ -1803,6 +1811,8 @@ fn operations_dont_panic() {
         Op::MoveWindowDownOrToWorkspaceDown,
         Op::MoveWindowUp,
         Op::MoveWindowUpOrToWorkspaceUp,
+        Op::MoveWindowToColumn(ScrollDirection::Left),
+        Op::MoveWindowToColumn(ScrollDirection::Right),
         Op::ConsumeOrExpelWindowLeft { id: None },
         Op::ConsumeOrExpelWindowRight { id: None },
         Op::MoveWorkspaceToOutput(1),
@@ -2063,6 +2073,8 @@ fn operations_from_starting_state_dont_panic() {
         Op::MoveWindowDownOrToWorkspaceDown,
         Op::MoveWindowUp,
         Op::MoveWindowUpOrToWorkspaceUp,
+        Op::MoveWindowToColumn(ScrollDirection::Left),
+        Op::MoveWindowToColumn(ScrollDirection::Right),
         Op::ConsumeOrExpelWindowLeft { id: None },
         Op::ConsumeOrExpelWindowRight { id: None },
         Op::ToggleColumnTabbedDisplay,

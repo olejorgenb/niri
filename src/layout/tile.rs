@@ -2,7 +2,7 @@ use core::f64;
 use std::rc::Rc;
 
 use niri_config::utils::MergeWith as _;
-use niri_config::{Color, CornerRadius, GradientInterpolation};
+use niri_config::{Color, ColumnInsertionPosition, CornerRadius, GradientInterpolation};
 use niri_ipc::WindowLayout;
 use smithay::backend::renderer::element::{Element, Kind};
 use smithay::backend::renderer::gles::GlesRenderer;
@@ -80,6 +80,9 @@ pub struct Tile<W: LayoutElement> {
 
     /// Currently selected preset height index when this tile is floating.
     pub(super) floating_preset_height_idx: Option<usize>,
+
+    /// Last top/bottom position when moving between columns, retained while alone.
+    pub(super) column_insertion_position: Option<ColumnInsertionPosition>,
 
     /// The animation upon opening a window.
     open_animation: Option<OpenAnimation>,
@@ -200,6 +203,7 @@ impl<W: LayoutElement> Tile<W> {
             floating_pos: None,
             floating_preset_width_idx: None,
             floating_preset_height_idx: None,
+            column_insertion_position: None,
             open_animation: None,
             resize_animation: None,
             move_x_animation: None,

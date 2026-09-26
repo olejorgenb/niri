@@ -176,6 +176,29 @@ Run `niri msg action` to get a full list of actions along with their short descr
 
 Here are a few actions that benefit from more explanation.
 
+#### `move-window-to-column-left`, `move-window-to-column-right`
+
+<sup>Since: next release</sup>
+
+Move the focused tiled window directly into the adjacent column, keeping it focused.
+This works even when the source column contains other windows.
+
+A window at the top or bottom of its source column keeps that position in the destination.
+When alone or in the middle of a column, it remembers its last top/bottom preference, defaulting to the bottom.
+For tabbed columns, top and bottom mean the first and last tabs.
+The [`column-insertion-position` window rule](./Configuration:-Window-Rules.md#column-insertion-position) overrides this preference.
+
+If there is no column in that direction, the window is extracted into a new column.
+If it is already alone at that edge, nothing happens.
+These actions do nothing when a floating window is focused.
+
+```kdl
+binds {
+    Mod+Ctrl+BracketLeft  { move-window-to-column-left; }
+    Mod+Ctrl+BracketRight { move-window-to-column-right; }
+}
+```
+
 #### `spawn`
 
 Run a program.

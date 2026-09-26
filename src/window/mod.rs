@@ -3,8 +3,8 @@ use std::cmp::{max, min};
 use niri_config::utils::MergeWith as _;
 use niri_config::window_rule::{Match, WindowRule};
 use niri_config::{
-    BackgroundEffect, BlockOutFrom, BorderRule, CornerRadius, FloatingPosition, PresetSize,
-    ResolvedPopupsRules, ShadowRule, TabIndicatorRule,
+    BackgroundEffect, BlockOutFrom, BorderRule, ColumnInsertionPosition, CornerRadius,
+    FloatingPosition, PresetSize, ResolvedPopupsRules, ShadowRule, TabIndicatorRule,
 };
 use niri_ipc::ColumnDisplay;
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
@@ -48,6 +48,9 @@ pub struct ResolvedWindowRules {
 
     /// Default column display for this window.
     pub default_column_display: Option<ColumnDisplay>,
+
+    /// Preferred position when moving this window into an adjacent column.
+    pub column_insertion_position: Option<ColumnInsertionPosition>,
 
     /// Default floating position for this window.
     pub default_floating_position: Option<FloatingPosition>,
@@ -223,6 +226,10 @@ impl ResolvedWindowRules {
 
                 if let Some(x) = rule.default_column_display {
                     resolved.default_column_display = Some(x);
+                }
+
+                if let Some(x) = rule.column_insertion_position {
+                    resolved.column_insertion_position = Some(x);
                 }
 
                 if let Some(x) = rule.default_floating_position {

@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use niri_config::utils::MergeWith as _;
-use niri_config::{CenterFocusedColumn, PresetSize, Struts};
+use niri_config::{CenterFocusedColumn, ColumnInsertionPosition, PresetSize, Struts};
 use niri_ipc::{ColumnDisplay, SizeChange, WindowLayout};
 use ordered_float::NotNan;
 use smithay::backend::renderer::gles::GlesRenderer;
@@ -1815,6 +1815,88 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         }
 
         self.columns[self.active_column_idx].move_up()
+    }
+
+    pub fn move_window_to_column(&mut self, direction: ScrollDirection) {
+        if self.columns.is_empty() {
+            return;
+        }
+
+        let source_col_idx = self.active_column_idx;
+        let source_column = &mut self.columns[source_col_idx];
+        let source_tile_idx = source_column.active_tile_idx;
+        let source_len = source_column.tiles.len();
+        let tile = &mut source_column.tiles[source_tile_idx];
+
+        // A solitary window keeps its preference. In the middle of a column, keep
+        // the last preference too, falling back to the bottom if there isn't one.
+        if source_len > 1 {
+            if source_tile_idx == 0 {
+                tile.column_insertion_position = Some(ColumnInsertionPosition::Top);
+            } else if source_tile_idx == source_len - 1 {
+                tile.column_insertion_position = Some(ColumnInsertionPosition::Bottom);
+            }
+        }
+        let position = tile
+            .window()
+            .rules()
+            .column_insertion_position
+            .or(tile.column_insertion_position)
+            .unwrap_or(ColumnInsertionPosition::Bottom);
+
+        let target_col_idx = match direction {
+            ScrollDirection::Left => source_col_idx.checked_sub(1),
+            ScrollDirection::Right => {
+                (source_col_idx + 1 < self.columns.len()).then_some(source_col_idx + 1)
+            }
+        };
+
+        let Some(mut target_col_idx) = target_col_idx else {
+            match direction {
+                ScrollDirection::Left => self.consume_or_expel_window_left(None),
+                ScrollDirection::Right => self.consume_or_expel_window_right(None),
+            }
+            return;
+        };
+
+        let source_column = &self.columns[source_col_idx];
+        let mut offset = source_column.render_offset() + source_column.tile_offset(source_tile_idx);
+        offset.x += self.column_x(source_col_idx) - self.view_pos();
+
+        if source_len == 1 {
+            match direction {
+                ScrollDirection::Left => {
+                    let prev_offset = self.view_offset.stationary() + self.column_x(source_col_idx)
+                        - self.column_x(target_col_idx);
+                    self.activate_prev_column_on_removal
+                        .get_or_insert(prev_offset);
+                }
+                ScrollDirection::Right => {
+                    self.activate_prev_column_on_removal = None;
+                    target_col_idx -= 1;
+                }
+            }
+        }
+
+        let removed = self.remove_tile_by_idx(
+            source_col_idx,
+            source_tile_idx,
+            Transaction::new(),
+            Some(self.options.animations.window_movement.0),
+        );
+        let target_tile_idx = match position {
+            ColumnInsertionPosition::Top => 0,
+            ColumnInsertionPosition::Bottom => self.columns[target_col_idx].tiles.len(),
+        };
+        self.add_tile_to_column(target_col_idx, Some(target_tile_idx), removed.tile, true);
+
+        // Animate directly from the old on-screen position to the destination column.
+        offset.x -= self.column_x(target_col_idx) - self.view_pos();
+        let target_column = &mut self.columns[target_col_idx];
+        offset -= target_column.render_offset() + target_column.tile_offset(target_tile_idx);
+        let tile = &mut target_column.tiles[target_tile_idx];
+        tile.animate_move_from(offset);
+        tile.ensure_alpha_animates_to_1();
     }
 
     pub fn consume_or_expel_window_left(&mut self, window: Option<&W::Id>) {

@@ -1109,6 +1109,13 @@ impl<W: LayoutElement> Workspace<W> {
         }
     }
 
+    pub fn move_window_to_column(&mut self, direction: ScrollDirection) {
+        if self.floating_is_active.get() {
+            return;
+        }
+        self.scrolling.move_window_to_column(direction);
+    }
+
     pub fn consume_or_expel_window_left(&mut self, window: Option<&W::Id>) {
         if window.map_or(self.floating_is_active.get(), |id| {
             self.floating.has_window(id)

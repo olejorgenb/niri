@@ -1049,6 +1049,17 @@ impl State {
                 // FIXME: granular
                 self.niri.queue_redraw_all();
             }
+            Action::MoveWindowToColumnLeft | Action::MoveWindowToColumnRight => {
+                let direction = if matches!(action, Action::MoveWindowToColumnLeft) {
+                    ScrollDirection::Left
+                } else {
+                    ScrollDirection::Right
+                };
+                self.niri.layout.move_window_to_column(direction);
+                self.maybe_warp_cursor_to_focus();
+                // FIXME: granular
+                self.niri.queue_redraw_all();
+            }
             Action::ConsumeOrExpelWindowLeft => {
                 self.niri.layout.consume_or_expel_window_left(None);
                 self.maybe_warp_cursor_to_focus();

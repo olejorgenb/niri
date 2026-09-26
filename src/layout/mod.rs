@@ -1896,6 +1896,17 @@ impl<W: LayoutElement> Layout<W> {
         monitor.move_up_or_to_workspace_up();
     }
 
+    pub fn move_window_to_column(&mut self, direction: ScrollDirection) {
+        if matches!(self.interactive_move, Some(InteractiveMoveState::Moving(_))) {
+            return;
+        }
+
+        let Some(workspace) = self.active_workspace_mut() else {
+            return;
+        };
+        workspace.move_window_to_column(direction);
+    }
+
     pub fn consume_or_expel_window_left(&mut self, window: Option<&W::Id>) {
         if let Some(InteractiveMoveState::Moving(move_)) = &mut self.interactive_move {
             if window.is_none() || window == Some(move_.tile.window().id()) {

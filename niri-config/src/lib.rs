@@ -60,7 +60,8 @@ pub use crate::recent_windows::{MruDirection, MruFilter, MruPreviews, MruScope, 
 pub use crate::utils::FloatOrInt;
 use crate::utils::{Flag, MergeWith as _};
 pub use crate::window_rule::{
-    FloatingPosition, PopupsRule, RelativeTo, ResolvedPopupsRules, WindowRule,
+    ColumnInsertionPosition, FloatingPosition, PopupsRule, RelativeTo, ResolvedPopupsRules,
+    WindowRule,
 };
 pub use crate::workspace::{Workspace, WorkspaceLayoutPart};
 
@@ -653,6 +654,47 @@ mod tests {
         Config::parse_mem(text)
             .map_err(miette::Report::new)
             .unwrap()
+    }
+
+    #[test]
+    fn parse_move_window_to_column() {
+        let config = do_parse(
+            r#"
+            binds {
+                Mod+BracketLeft { move-window-to-column-left; }
+                Mod+BracketRight { move-window-to-column-right; }
+            }
+            window-rule { column-insertion-position "top"; }
+            window-rule { column-insertion-position "bottom"; }
+        "#,
+        );
+        let actions: Vec<_> = config.binds.0.iter().map(|b| &b.action).collect();
+        assert_eq!(
+            actions,
+            [
+                &Action::MoveWindowToColumnLeft,
+                &Action::MoveWindowToColumnRight
+            ]
+        );
+        assert_eq!(
+            config.window_rules[0].column_insertion_position,
+            Some(ColumnInsertionPosition::Top)
+        );
+        assert_eq!(
+            config.window_rules[1].column_insertion_position,
+            Some(ColumnInsertionPosition::Bottom)
+        );
+        assert!(
+            Config::parse_mem(r#"window-rule { column-insertion-position "middle"; }"#).is_err()
+        );
+        assert_eq!(
+            Action::from(niri_ipc::Action::MoveWindowToColumnLeft {}),
+            Action::MoveWindowToColumnLeft
+        );
+        assert_eq!(
+            Action::from(niri_ipc::Action::MoveWindowToColumnRight {}),
+            Action::MoveWindowToColumnRight
+        );
     }
 
     #[test]
@@ -1884,6 +1926,7 @@ mod tests {
                     default_column_display: Some(
                         Tabbed,
                     ),
+                    column_insertion_position: None,
                     default_floating_position: Some(
                         FloatingPosition {
                             x: FloatOrInt(
