@@ -11,6 +11,7 @@ use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::utils::{Logical, Point, Rectangle, Scale, Serial, Size};
 
 use super::closing_window::{ClosingWindow, ClosingWindowRenderElement};
+use super::collapsed_column::{CollapsedColumn, COLLAPSED_WIDTH};
 use super::monitor::InsertPosition;
 use super::tab_indicator::{TabIndicator, TabIndicatorRenderElement, TabInfo};
 use super::tile::{Tile, TileRenderElement, TileRenderSnapshot};
@@ -20,6 +21,7 @@ use crate::animation::{Animation, Clock};
 use crate::input::swipe_tracker::SwipeTracker;
 use crate::layout::SizingMode;
 use crate::niri_render_elements;
+use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
 use crate::render_helpers::renderer::NiriRenderer;
 use crate::render_helpers::xray::XrayPos;
 use crate::render_helpers::RenderCtx;
@@ -99,6 +101,7 @@ niri_render_elements! {
         Tile = TileRenderElement<R>,
         ClosingWindow = ClosingWindowRenderElement,
         TabIndicator = TabIndicatorRenderElement,
+        Collapsed = PrimaryGpuTextureRenderElement,
     }
 }
 
@@ -144,6 +147,9 @@ pub(super) struct ViewGesture {
 
 #[derive(Debug)]
 pub struct Column<W: LayoutElement> {
+    /// Presentation state; normal tile and client sizes remain intact.
+    collapsed: bool,
+    collapsed_strip: CollapsedColumn,
     /// Tiles in this column.
     ///
     /// Must be non-empty.
@@ -1454,8 +1460,17 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         };
         let column = &mut self.columns[column_idx];
 
+        let was_collapsed = column.collapsed;
+        if was_collapsed {
+            column.collapsed = false;
+            column.update_tile_sizes(false);
+        }
         column.activate_window(window);
+        self.data[column_idx].update(column);
         self.activate_column(column_idx);
+        if was_collapsed {
+            self.animate_view_offset_to_column(None, column_idx, None);
+        }
 
         true
     }
@@ -1466,6 +1481,9 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         window: &W::Id,
         blocker: TransactionBlocker,
     ) {
+        if self.is_window_collapsed(window) {
+            return;
+        }
         let (tile, mut tile_pos) = self
             .tiles_with_render_positions_mut(false)
             .find(|(tile, _)| tile.window().id() == window)
@@ -2294,6 +2312,35 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         self.activate_column(target_column_idx);
     }
 
+    pub fn is_window_collapsed(&self, window: &W::Id) -> bool {
+        self.columns
+            .iter()
+            .any(|col| col.collapsed && col.contains(window))
+    }
+
+    pub fn toggle_column_collapsed(&mut self) {
+        let Some(col) = self.columns.get_mut(self.active_column_idx) else {
+            return;
+        };
+        if !col.collapsed
+            && (col.tiles.len() != 1
+                || col.display_mode != ColumnDisplay::Normal
+                || !col.sizing_mode().is_normal()
+                || !col.pending_sizing_mode().is_normal())
+        {
+            return;
+        }
+        cancel_resize_for_column(&mut self.interactive_resize, col);
+        col.collapsed = !col.collapsed;
+        // Collapse never requests a client resize. On restore, reconcile any
+        // output or configuration changes deferred while collapsed.
+        if !col.collapsed {
+            col.update_tile_sizes(false);
+        }
+        self.data[self.active_column_idx].update(col);
+        self.animate_view_offset_to_column(None, self.active_column_idx, None);
+    }
+
     pub fn toggle_column_tabbed_display(&mut self) {
         if self.columns.is_empty() {
             return;
@@ -2563,6 +2610,12 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                     let layout = WindowLayout {
                         // Our indices are 1-based, consistent with the actions.
                         pos_in_scrolling_layout: Some((col_idx + 1, tile_idx + 1)),
+                        is_column_collapsed: col.collapsed,
+                        tile_size: if col.collapsed {
+                            (COLLAPSED_WIDTH, col.collapsed_height())
+                        } else {
+                            tile.tile_size().into()
+                        },
                         ..tile.ipc_layout_template()
                     };
                     (tile, layout)
@@ -2689,7 +2742,11 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         let (tile, tile_off) = col.tiles().nth(col.active_tile_idx).unwrap();
 
         let tile_pos = view_off + tile_off;
-        let tile_size = tile.tile_size();
+        let tile_size = if col.collapsed {
+            Size::from((COLLAPSED_WIDTH, col.collapsed_height()))
+        } else {
+            tile.tile_size()
+        };
         let tile_rect = Rectangle::new(tile_pos, tile_size);
 
         let view = Rectangle::from_size(self.view_size);
@@ -3139,6 +3196,30 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             let col_off = Point::from((col_x, 0.));
             let col_render_off = col.render_offset();
 
+            if col.collapsed {
+                let pos = view_off + col_off + col_render_off + col.tiles_origin();
+                let pos = pos.to_physical_precise_round(scale).to_logical(scale);
+                let win = col.tiles[0].window();
+                let title = if ctx.target.should_block_out(win.rules().block_out_from) {
+                    String::new()
+                } else {
+                    win.title()
+                };
+                let height = col.collapsed_height();
+                if let Some(elem) = col.collapsed_strip.render(
+                    ctx.as_gles().renderer,
+                    pos,
+                    height,
+                    self.scale,
+                    focus_ring && first,
+                    &title,
+                ) {
+                    push(elem.into());
+                }
+                first = false;
+                continue;
+            }
+
             // Draw the tab indicator on top.
             {
                 let pos = view_off + col_off + col_render_off;
@@ -3184,6 +3265,26 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         for (col, col_x) in self.columns_in_render_order() {
             let col_off = Point::from((col_x, 0.));
             let col_render_off = col.render_offset();
+
+            if col.collapsed {
+                let origin = view_off + col_off + col_render_off + col.tiles_origin();
+                let origin = origin.to_physical_precise_round(scale).to_logical(scale);
+                if Rectangle::new(
+                    origin,
+                    Size::from((COLLAPSED_WIDTH, col.collapsed_height())),
+                )
+                .contains(pos)
+                {
+                    // Like tabs, strips must not restore on focus-follows-mouse.
+                    return Some((
+                        col.tiles[0].window(),
+                        HitType::Activate {
+                            is_tab_indicator: true,
+                        },
+                    ));
+                }
+                continue;
+            }
 
             // Hit the tab indicator.
             if col.display_mode == ColumnDisplay::Tabbed && col.sizing_mode().is_normal() {
@@ -3738,7 +3839,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             .find(|col| col.contains(&window))
             .unwrap();
 
-        if !col.pending_sizing_mode().is_normal() {
+        if col.collapsed || !col.pending_sizing_mode().is_normal() {
             return false;
         }
 
@@ -3895,7 +3996,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                     // animations when switching tabs.
                     active &= active_in_column || is_tabbed;
                 }
-                win.set_activated(active);
+                win.set_activated(active && !col.collapsed);
 
                 win.set_interactive_resize(col_resize_data);
 
@@ -4183,6 +4284,8 @@ impl<W: LayoutElement> Column<W> {
             is_pending_fullscreen: false,
             display_mode,
             tab_indicator: TabIndicator::new(options.layout.tab_indicator),
+            collapsed: false,
+            collapsed_strip: CollapsedColumn::default(),
             move_animation: None,
             view_size,
             working_area,
@@ -4508,6 +4611,8 @@ impl<W: LayoutElement> Column<W> {
     }
 
     fn add_tile_at(&mut self, idx: usize, mut tile: Tile<W>) {
+        // Multi-window collapsed columns are not supported yet.
+        self.collapsed = false;
         tile.update_config(self.view_size, self.scale, self.options.clone());
 
         // Inserting a tile pushes down all tiles below it, but also in always-centering mode it
@@ -4629,6 +4734,9 @@ impl<W: LayoutElement> Column<W> {
     }
 
     fn update_tile_sizes_with_transaction(&mut self, animate: bool, transaction: Transaction) {
+        if self.collapsed {
+            return;
+        }
         let sizing_mode = self.pending_sizing_mode();
         if matches!(sizing_mode, SizingMode::Fullscreen | SizingMode::Maximized) {
             for (tile_idx, tile) in self.tiles.iter_mut().enumerate() {
@@ -4922,7 +5030,14 @@ impl<W: LayoutElement> Column<W> {
         }
     }
 
+    fn collapsed_height(&self) -> f64 {
+        self.data[0].size.h.min(self.working_area.size.h).max(1.)
+    }
+
     fn width(&self) -> f64 {
+        if self.collapsed {
+            return COLLAPSED_WIDTH;
+        }
         let mut tiles_width = self
             .data
             .iter()
@@ -5296,6 +5411,7 @@ impl<W: LayoutElement> Column<W> {
     }
 
     fn set_fullscreen(&mut self, is_fullscreen: bool) {
+        self.collapsed = false;
         if self.is_pending_fullscreen == is_fullscreen {
             return;
         }
@@ -5309,6 +5425,7 @@ impl<W: LayoutElement> Column<W> {
     }
 
     fn set_maximized(&mut self, maximize: bool) {
+        self.collapsed = false;
         if self.is_pending_maximized == maximize {
             return;
         }
@@ -5322,6 +5439,7 @@ impl<W: LayoutElement> Column<W> {
     }
 
     fn set_column_display(&mut self, display: ColumnDisplay) {
+        self.collapsed = false;
         if self.display_mode == display {
             return;
         }
@@ -5490,9 +5608,9 @@ impl<W: LayoutElement> Column<W> {
         let (first, rest) = self.tiles.split_at(self.active_tile_idx);
         let (active, rest) = rest.split_at(1);
 
-        let active = active.iter().map(|tile| (tile, true));
+        let active = active.iter().map(|tile| (tile, !self.collapsed));
 
-        let rest_visible = self.display_mode != ColumnDisplay::Tabbed;
+        let rest_visible = !self.collapsed && self.display_mode != ColumnDisplay::Tabbed;
         let rest = first.iter().chain(rest);
         let rest = rest.map(move |tile| (tile, rest_visible));
 
@@ -5567,6 +5685,11 @@ impl<W: LayoutElement> Column<W> {
     #[cfg(test)]
     fn verify_invariants(&self) {
         assert!(!self.tiles.is_empty(), "columns can't be empty");
+        if self.collapsed {
+            assert_eq!(self.tiles.len(), 1);
+            assert_eq!(self.display_mode, ColumnDisplay::Normal);
+            assert!(self.pending_sizing_mode().is_normal());
+        }
         assert!(self.active_tile_idx < self.tiles.len());
         assert_eq!(self.tiles.len(), self.data.len());
 
@@ -5629,7 +5752,8 @@ impl<W: LayoutElement> Column<W> {
                 tile.tile_height_for_window_height(f64::from(requested_size.h));
             let min_tile_height = f64::max(1., tile.min_size_nonfullscreen().h);
 
-            if !is_tabbed
+            if !self.collapsed
+                && !is_tabbed
                 && self.pending_sizing_mode().is_normal()
                 && self.scale.round() == self.scale
                 && working_size.h.round() == working_size.h

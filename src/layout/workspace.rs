@@ -1155,6 +1155,16 @@ impl<W: LayoutElement> Workspace<W> {
         self.scrolling.swap_window_in_direction(direction);
     }
 
+    pub fn is_window_collapsed(&self, window: &W::Id) -> bool {
+        self.scrolling.is_window_collapsed(window)
+    }
+
+    pub fn toggle_column_collapsed(&mut self) {
+        if !self.floating_is_active.get() {
+            self.scrolling.toggle_column_collapsed();
+        }
+    }
+
     pub fn toggle_column_tabbed_display(&mut self) {
         if self.floating_is_active.get() {
             return;

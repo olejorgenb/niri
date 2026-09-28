@@ -867,6 +867,7 @@ impl<W: LayoutElement> Tile<W> {
     /// Only the sizing properties that a [`Tile`] can fill are filled.
     pub fn ipc_layout_template(&self) -> WindowLayout {
         WindowLayout {
+            is_column_collapsed: false,
             pos_in_scrolling_layout: None,
             tile_size: self.tile_size().into(),
             window_size: self.window().size().into(),

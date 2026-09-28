@@ -622,6 +622,10 @@ impl Drop for Mapped {
 impl LayoutElement for Mapped {
     type Id = Window;
 
+    fn title(&self) -> String {
+        with_toplevel_role(self.toplevel(), |role| role.title.clone()).unwrap_or_default()
+    }
+
     fn id(&self) -> &Self::Id {
         &self.window
     }

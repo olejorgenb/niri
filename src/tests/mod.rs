@@ -5,6 +5,7 @@ mod fixture;
 mod server;
 
 mod animations;
+mod collapsed_column;
 mod floating;
 mod fullscreen;
 mod layer_shell;

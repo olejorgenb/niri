@@ -736,6 +736,7 @@ fn print_window(window: &Window) {
     }
 
     let WindowLayout {
+        is_column_collapsed,
         pos_in_scrolling_layout,
         tile_size,
         window_size,
@@ -744,6 +745,9 @@ fn print_window(window: &Window) {
     } = window.layout;
 
     println!("  Layout:");
+    if is_column_collapsed {
+        println!("    Column collapsed: yes");
+    }
     println!(
         "    Tile size: {} x {}",
         fmt_rounded(tile_size.0),

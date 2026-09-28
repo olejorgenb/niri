@@ -902,6 +902,17 @@ impl XdgShellHandler for State {
 
     fn title_changed(&mut self, toplevel: ToplevelSurface) {
         self.update_window_rules(&toplevel);
+        if let Some((mapped, output)) = self
+            .niri
+            .layout
+            .find_window_and_output(toplevel.wl_surface())
+        {
+            if self.niri.layout.is_window_collapsed(&mapped.window) {
+                if let Some(output) = output.cloned() {
+                    self.niri.queue_redraw(&output);
+                }
+            }
+        }
     }
 
     fn parent_changed(&mut self, toplevel: ToplevelSurface) {

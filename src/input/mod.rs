@@ -1659,6 +1659,10 @@ impl State {
                 // FIXME: granular
                 self.niri.queue_redraw_all();
             }
+            Action::ToggleColumnCollapsed => {
+                self.niri.layout.toggle_column_collapsed();
+                self.niri.queue_redraw_all();
+            }
             Action::ToggleColumnTabbedDisplay => {
                 self.niri.layout.toggle_column_tabbed_display();
                 self.maybe_warp_cursor_to_focus();
@@ -3033,6 +3037,15 @@ impl State {
 
             if let Some(mapped) = self.niri.window_under_cursor() {
                 let window = mapped.window.clone();
+
+                // Restoring changes the surface under the pointer. Consume both
+                // halves of this click rather than forwarding it to that surface.
+                if self.niri.layout.is_window_collapsed(&window) && !pointer.is_grabbed() {
+                    self.niri.layout.activate_window(&window);
+                    self.niri.suppressed_buttons.insert(button_code);
+                    self.niri.queue_redraw_all();
+                    return;
+                }
 
                 // Check if we need to start an interactive move.
                 if button == Some(MouseButton::Left) && !pointer.is_grabbed() {

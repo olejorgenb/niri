@@ -76,6 +76,7 @@ use crate::utils::{
 use crate::window::ResolvedWindowRules;
 
 pub mod closing_window;
+mod collapsed_column;
 pub mod floating;
 pub mod focus_ring;
 pub mod insert_hint_element;
@@ -134,6 +135,11 @@ pub trait LayoutElement {
 
     /// Unique ID of this element.
     fn id(&self) -> &Self::Id;
+
+    /// Title for compositor-owned window representations.
+    fn title(&self) -> String {
+        String::new()
+    }
 
     /// Updates the config for the element.
     fn update_config(&mut self, blur_config: niri_config::Blur) {
@@ -2257,6 +2263,20 @@ impl<W: LayoutElement> Layout<W> {
             return;
         };
         workspace.swap_window_in_direction(direction);
+    }
+
+    pub fn toggle_column_collapsed(&mut self) {
+        if self.interactive_move.is_some() {
+            return;
+        }
+        if let Some(workspace) = self.active_workspace_mut() {
+            workspace.toggle_column_collapsed();
+        }
+    }
+
+    pub fn is_window_collapsed(&self, window: &W::Id) -> bool {
+        self.workspaces()
+            .any(|(_, _, ws)| ws.is_window_collapsed(window))
     }
 
     pub fn toggle_column_tabbed_display(&mut self) {
