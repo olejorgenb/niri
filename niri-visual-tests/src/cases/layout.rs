@@ -102,6 +102,17 @@ impl Layout {
         rv
     }
 
+    pub fn collapse_column(args: Args) -> Self {
+        let mut rv = Self::new(args);
+        for id in 0..3 {
+            rv.add_window(TestWindow::freeform(id), Some(PresetSize::Proportion(0.3)));
+        }
+        rv.layout.focus_left();
+        rv.add_step(500, |l| l.layout.toggle_column_collapsed());
+        rv.add_step(2500, |l| l.layout.toggle_column_collapsed());
+        rv
+    }
+
     pub fn open_multiple_quickly(args: Args) -> Self {
         let mut rv = Self::new(args);
 

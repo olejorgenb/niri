@@ -1,6 +1,13 @@
 # Collapse a column to a vertical title strip
 
-Research against `73258e33`, 2026-09-28. Proposal, not implemented.
+Research against `73258e33`, 2026-09-28. Initial implementation on
+`feat/collapse-column`; the design exploration below predates that prototype.
+
+The prototype adds `toggle-column-collapsed` for normal single-window columns,
+with a fixed 32-logical-pixel strip. Column navigation selects the placeholder
+without delivering keyboard input to its client; the action or a click restores
+it. Explicit window activation also restores it. Width/font/colors are not yet
+configurable. See the key-binding documentation for supported transitions.
 
 ## Assessment
 
@@ -156,4 +163,5 @@ window closure while collapsed, and output removal also need lifecycle review.
 - Visual cases in `niri-visual-tests`: fractional scale, title updates, long
   titles, combining characters/emoji, overview, and decoration clipping.
 
-No implementation or runtime validation was performed for this research note.
+The original research involved no runtime validation. The subsequent prototype
+includes layout and Wayland configure/focus tests and a visual test case.

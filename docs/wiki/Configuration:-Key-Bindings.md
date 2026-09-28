@@ -176,6 +176,32 @@ Run `niri msg action` to get a full list of actions along with their short descr
 
 Here are a few actions that benefit from more explanation.
 
+#### `toggle-column-collapsed`
+
+Collapse the focused normal, single-window column into a 32-logical-pixel title
+strip, or restore it. The title is drawn upright, one grapheme per row, with an
+ellipsis when it does not fit. The application keeps its normal window size
+while collapsed.
+
+```kdl
+binds {
+    Mod+M { toggle-column-collapsed; }
+}
+```
+
+The IPC equivalent is `niri msg action toggle-column-collapsed`.
+Column navigation can select the strip; the hidden application does not receive
+keyboard input. Invoke the action again or click the strip to restore it.
+Explicitly focusing its window (for example, from the window picker) also
+restores the column. Hovering over the strip does not restore it.
+
+This initial implementation does nothing for stacked, tabbed, fullscreen, or
+maximized-to-edges columns, or when a floating window is focused. Adding another
+window to a collapsed column restores it first. Switching to tabbed display,
+fullscreen, or maximized-to-edges also restores it. Layout sizing changes are
+deferred until restoration, so moving to a differently sized output can require
+a resize when restoring. Strip width, font, and colors are fixed for now.
+
 #### `move-window-to-column-left`, `move-window-to-column-right`
 
 <sup>Since: next release</sup>

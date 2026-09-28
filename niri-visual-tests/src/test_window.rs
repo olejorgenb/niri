@@ -133,6 +133,10 @@ impl TestWindow {
 impl LayoutElement for TestWindow {
     type Id = usize;
 
+    fn title(&self) -> String {
+        format!("Window {} – é 👩‍💻 title", self.id)
+    }
+
     fn id(&self) -> &Self::Id {
         &self.id
     }
