@@ -1453,6 +1453,25 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         (from_view_offset - new_view_offset).abs() / self.working_area.size.w
     }
 
+    /// Slides the columns that an instant width change of `col_idx` would make jump, the same way
+    /// as when adding a wider tile to a column.
+    fn animate_move_for_width_change(&mut self, col_idx: usize, prev_width: f64) {
+        let offset = self.data[col_idx].width - prev_width;
+        if offset == 0. {
+            return;
+        }
+
+        if self.active_column_idx <= col_idx {
+            for col in &mut self.columns[col_idx + 1..] {
+                col.animate_move_from(-offset);
+            }
+        } else {
+            for col in &mut self.columns[..=col_idx] {
+                col.animate_move_from(offset);
+            }
+        }
+    }
+
     /// Activates the window; `restore` also restores its column if collapsed.
     pub fn activate_window(&mut self, window: &W::Id, restore: bool) -> bool {
         let column_idx = self.columns.iter().position(|col| col.contains(window));
@@ -1467,7 +1486,9 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             column.update_tile_sizes(false);
         }
         column.activate_window(window);
-        self.data[column_idx].update(column);
+        let prev_width = self.data[column_idx].width;
+        self.data[column_idx].update(&self.columns[column_idx]);
+        self.animate_move_for_width_change(column_idx, prev_width);
         self.activate_column(column_idx);
         if was_collapsed {
             self.animate_view_offset_to_column(None, column_idx, None);
@@ -2338,7 +2359,9 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         if !col.collapsed {
             col.update_tile_sizes(false);
         }
+        let prev_width = self.data[self.active_column_idx].width;
         self.data[self.active_column_idx].update(col);
+        self.animate_move_for_width_change(self.active_column_idx, prev_width);
         self.animate_view_offset_to_column(None, self.active_column_idx, None);
     }
 

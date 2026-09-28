@@ -296,3 +296,54 @@ fn collapsed_column_survives_configuration_changes_and_output_removal() {
     assert_eq!(layout.focus().unwrap().requested_size(), requested);
     check_ops_on_layout(&mut layout, [Op::ToggleColumnCollapsed, Op::Communicate(1)]);
 }
+
+#[test]
+fn collapse_and_restore_slide_other_columns() {
+    let xs = |layout: &Layout<TestWindow>| {
+        let scrolling = layout.active_workspace().unwrap().scrolling();
+        let mut xs: Vec<_> = scrolling
+            .tiles_with_render_positions()
+            .map(|(tile, pos, _)| (*tile.window().id(), pos.x))
+            .collect();
+        xs.sort_by_key(|(id, _)| *id);
+        xs
+    };
+
+    let mut ops = vec![Op::AddOutput(1)];
+    for id in 1..=3 {
+        ops.extend([
+            Op::AddWindow {
+                params: TestWindowParams::new(id),
+            },
+            Op::Communicate(id),
+            Op::SetColumnWidth(SizeChange::SetProportion(30.)),
+            Op::Communicate(id),
+        ]);
+    }
+    ops.extend([Op::FocusWindow(1), Op::CompleteAnimations]);
+    let mut layout = check_ops(ops);
+
+    // Collapse with the column itself active: the columns to its right slide.
+    let before = xs(&layout);
+    check_ops_on_layout(&mut layout, [Op::ToggleColumnCollapsed]);
+    assert_eq!(xs(&layout), before, "collapse jumped");
+    check_ops_on_layout(&mut layout, [Op::CompleteAnimations]);
+    let collapsed = xs(&layout);
+    assert_ne!(collapsed, before);
+
+    // Restore from a column to the right: the view anchor is on the other side.
+    check_ops_on_layout(
+        &mut layout,
+        [
+            Op::FocusColumnRight,
+            Op::FocusColumnRight,
+            Op::CompleteAnimations,
+        ],
+    );
+    let before = xs(&layout);
+    check_ops_on_layout(&mut layout, [Op::FocusWindow(1)]);
+    assert!(!layout.is_window_collapsed(&1));
+    assert_eq!(xs(&layout), before, "restore jumped");
+    check_ops_on_layout(&mut layout, [Op::CompleteAnimations]);
+    assert_ne!(xs(&layout), before);
+}
