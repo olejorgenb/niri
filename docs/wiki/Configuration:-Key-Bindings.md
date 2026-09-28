@@ -198,9 +198,11 @@ restores the column. Hovering over the strip does not restore it.
 This initial implementation does nothing for stacked, tabbed, fullscreen, or
 maximized-to-edges columns, or when a floating window is focused. Adding another
 window to a collapsed column restores it first. Switching to tabbed display,
-fullscreen, or maximized-to-edges also restores it. Layout sizing changes are
-deferred until restoration, so moving to a differently sized output can require
-a resize when restoring. Strip width, font, and colors are fixed for now.
+fullscreen, or maximized-to-edges also restores it. Width and height actions
+(such as `set-column-width`, `maximize-column`, or `fit-right-window` targeting
+the strip) do nothing while the column is collapsed. Moving to a differently
+sized output can still require a resize when restoring. Strip width, font, and
+colors are fixed for now.
 
 #### `move-window-to-column-left`, `move-window-to-column-right`
 

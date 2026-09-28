@@ -104,21 +104,119 @@ fn adding_to_collapsed_column_restores_it() {
 }
 
 #[test]
-fn collapsed_client_ignores_layout_size_changes_until_restore() {
+fn size_actions_on_collapsed_column_are_ignored() {
+    let ops = [
+        Op::SetColumnWidth(SizeChange::SetFixed(800)),
+        Op::SetWindowWidth {
+            id: Some(1),
+            change: SizeChange::SetFixed(800),
+        },
+        Op::SetWindowHeight {
+            id: None,
+            change: SizeChange::SetFixed(300),
+        },
+        Op::SwitchPresetColumnWidth,
+        Op::SwitchPresetWindowWidth { id: None },
+        Op::SwitchPresetWindowHeight { id: None },
+        Op::MaximizeColumn,
+        Op::ExpandColumnToAvailableWidth,
+    ];
+    for op in ops {
+        // Sanity check: the action does change an expanded column.
+        let mut layout = single_column();
+        let size = layout.focus().unwrap().requested_size();
+        check_ops_on_layout(&mut layout, [op.clone(), Op::Communicate(1)]);
+        assert_ne!(layout.focus().unwrap().requested_size(), size, "{op:?}");
+
+        let mut layout = single_column();
+        let before = window_layout(&layout);
+        check_ops_on_layout(
+            &mut layout,
+            [
+                Op::ToggleColumnCollapsed,
+                op.clone(),
+                Op::Refresh { is_active: true },
+                Op::Communicate(1),
+                Op::ToggleColumnCollapsed,
+                Op::Communicate(1),
+                Op::CompleteAnimations,
+            ],
+        );
+        assert_eq!(layout.focus().unwrap().requested_size(), size, "{op:?}");
+        assert_eq!(window_layout(&layout).tile_size, before.tile_size, "{op:?}");
+    }
+}
+
+#[test]
+fn fit_window_actions_skip_collapsed_neighbours() {
+    for (collapse_idx, op) in [(2, Op::FitRightWindow), (1, Op::FitLeftWindow)] {
+        let setup = |collapse: bool, apply: bool| {
+            let mut ops = vec![Op::AddOutput(1)];
+            for id in 1..=2 {
+                ops.extend([
+                    Op::AddWindow {
+                        params: TestWindowParams::new(id),
+                    },
+                    Op::Communicate(id),
+                    Op::SetColumnWidth(SizeChange::SetProportion(80.)),
+                    Op::Communicate(id),
+                ]);
+            }
+            ops.extend([Op::FocusWindow(collapse_idx), Op::CompleteAnimations]);
+            if collapse {
+                ops.push(Op::ToggleColumnCollapsed);
+            }
+            // Focus the other column without restoring the collapsed one.
+            ops.push(if collapse_idx == 2 {
+                Op::FocusColumnLeft
+            } else {
+                Op::FocusColumnRight
+            });
+            ops.push(Op::CompleteAnimations);
+            if apply {
+                ops.push(op.clone());
+            }
+            ops.push(Op::Communicate(collapse_idx));
+            check_ops(ops)
+        };
+        let requested = |layout: &Layout<TestWindow>| {
+            let mut size = None;
+            layout.with_windows(|win, _, _, _| {
+                if *win.id() == collapse_idx {
+                    size = win.requested_size();
+                }
+            });
+            size
+        };
+
+        // Sanity check: the action resizes an expanded neighbour.
+        assert_ne!(
+            requested(&setup(false, true)),
+            requested(&setup(false, false)),
+            "{op:?}"
+        );
+
+        let collapsed = setup(true, true);
+        assert!(collapsed.is_window_collapsed(&collapse_idx), "{op:?}");
+        assert_eq!(
+            requested(&collapsed),
+            requested(&setup(true, false)),
+            "{op:?}"
+        );
+    }
+}
+
+#[test]
+fn collapsed_strip_keeps_bottom_gap() {
     let mut layout = single_column();
-    let size = layout.focus().unwrap().requested_size();
-    check_ops_on_layout(
-        &mut layout,
-        [
-            Op::ToggleColumnCollapsed,
-            Op::SetColumnWidth(SizeChange::SetFixed(800)),
-            Op::Refresh { is_active: true },
-            Op::Communicate(1),
-        ],
-    );
-    assert_eq!(layout.focus().unwrap().requested_size(), size);
-    check_ops_on_layout(&mut layout, [Op::ToggleColumnCollapsed, Op::Communicate(1)]);
-    assert_eq!(layout.focus().unwrap().requested_size().unwrap().w, 800);
+    layout.toggle_column_collapsed();
+    let mut config = Config::default();
+    config.layout.gaps = 100.;
+    layout.update_config(&config);
+    // The client keeps its old, taller size while collapsed.
+    assert!(layout.focus().unwrap().size().h > 720 - 200);
+    let height = window_layout(&layout).tile_size.1;
+    assert_eq!(height, 720. - 200.);
 }
 
 #[test]

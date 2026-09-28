@@ -2924,7 +2924,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         }
 
         let col = &mut self.columns[self.active_column_idx];
-        if !col.pending_sizing_mode().is_normal() || col.is_full_width {
+        if !col.pending_sizing_mode().is_normal() || col.is_full_width || col.collapsed {
             return;
         }
 
@@ -3025,7 +3025,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         }
 
         let right_col = &self.columns[right_idx];
-        if !right_col.pending_sizing_mode().is_normal() {
+        if !right_col.pending_sizing_mode().is_normal() || right_col.collapsed {
             return;
         }
 
@@ -3062,7 +3062,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         let left_idx = self.active_column_idx - 1;
 
         let left_col = &self.columns[left_idx];
-        if !left_col.pending_sizing_mode().is_normal() {
+        if !left_col.pending_sizing_mode().is_normal() || left_col.collapsed {
             return;
         }
 
@@ -5031,7 +5031,9 @@ impl<W: LayoutElement> Column<W> {
     }
 
     fn collapsed_height(&self) -> f64 {
-        self.data[0].size.h.min(self.working_area.size.h).max(1.)
+        // The strip starts below the top gap (see tiles_origin()); keep the bottom gap too.
+        let max = self.working_area.size.h - self.options.layout.gaps * 2.;
+        self.data[0].size.h.min(max).max(1.)
     }
 
     fn width(&self) -> f64 {
@@ -5122,6 +5124,11 @@ impl<W: LayoutElement> Column<W> {
     }
 
     fn toggle_width(&mut self, tile_idx: Option<usize>, forwards: bool) {
+        // Size changes to a collapsed column would only become visible on restore.
+        if self.collapsed {
+            return;
+        }
+
         let tile_idx = tile_idx.unwrap_or(self.active_tile_idx);
 
         let preset_idx = if self.is_full_width || self.is_pending_maximized {
@@ -5173,6 +5180,10 @@ impl<W: LayoutElement> Column<W> {
     }
 
     fn toggle_full_width(&mut self) {
+        if self.collapsed {
+            return;
+        }
+
         if self.is_pending_maximized {
             // Treat it as unmaximize.
             self.is_pending_maximized = false;
@@ -5185,6 +5196,10 @@ impl<W: LayoutElement> Column<W> {
     }
 
     fn set_column_width(&mut self, change: SizeChange, tile_idx: Option<usize>, animate: bool) {
+        if self.collapsed {
+            return;
+        }
+
         let current = if self.is_full_width || self.is_pending_maximized {
             ColumnWidth::Proportion(1.)
         } else {
@@ -5240,6 +5255,10 @@ impl<W: LayoutElement> Column<W> {
     }
 
     fn set_window_height(&mut self, change: SizeChange, tile_idx: Option<usize>, animate: bool) {
+        if self.collapsed {
+            return;
+        }
+
         let tile_idx = tile_idx.unwrap_or(self.active_tile_idx);
 
         // Start by converting all heights to automatic, since only one window in the column can be
@@ -5319,6 +5338,10 @@ impl<W: LayoutElement> Column<W> {
     }
 
     fn reset_window_height(&mut self, tile_idx: Option<usize>) {
+        if self.collapsed {
+            return;
+        }
+
         if self.display_mode == ColumnDisplay::Tabbed {
             // When tabbed, reset window height should work on any window, not just the fixed-size
             // one.
@@ -5334,6 +5357,10 @@ impl<W: LayoutElement> Column<W> {
     }
 
     fn toggle_window_height(&mut self, tile_idx: Option<usize>, forwards: bool) {
+        if self.collapsed {
+            return;
+        }
+
         let tile_idx = tile_idx.unwrap_or(self.active_tile_idx);
 
         // Start by converting all heights to automatic, since only one window in the column can be
