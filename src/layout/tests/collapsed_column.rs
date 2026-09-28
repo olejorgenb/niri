@@ -207,6 +207,26 @@ fn fit_window_actions_skip_collapsed_neighbours() {
 }
 
 #[test]
+fn activating_without_restoring_keeps_column_collapsed() {
+    let mut layout = single_column();
+    check_ops_on_layout(
+        &mut layout,
+        [
+            Op::AddWindow {
+                params: TestWindowParams::new(2),
+            },
+            Op::FocusWindow(1),
+            Op::ToggleColumnCollapsed,
+            Op::FocusWindow(2),
+        ],
+    );
+    layout.activate_window_without_restoring(&1);
+    assert!(layout.is_window_collapsed(&1));
+    assert_eq!(layout.focus().unwrap().id(), &1);
+    layout.verify_invariants();
+}
+
+#[test]
 fn collapsed_strip_keeps_bottom_gap() {
     let mut layout = single_column();
     layout.toggle_column_collapsed();

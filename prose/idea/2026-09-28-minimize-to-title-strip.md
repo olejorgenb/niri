@@ -5,8 +5,9 @@ Research against `73258e33`, 2026-09-28. Initial implementation on
 
 The prototype adds `toggle-column-collapsed` for normal single-window columns,
 with a fixed 32-logical-pixel strip. Column navigation selects the placeholder
-without delivering keyboard input to its client; the action or a click restores
-it. Explicit window activation also restores it. Size actions on a collapsed column are ignored. Width/font/
+without delivering keyboard input to its client; a click selects it the same
+way, and the action or a double-click restores it. Explicit window activation
+also restores it. Size actions on a collapsed column are ignored. Width/font/
 colors are not yet configurable. See the key-binding documentation for supported transitions.
 
 ## Assessment

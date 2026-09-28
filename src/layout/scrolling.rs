@@ -1453,14 +1453,15 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         (from_view_offset - new_view_offset).abs() / self.working_area.size.w
     }
 
-    pub fn activate_window(&mut self, window: &W::Id) -> bool {
+    /// Activates the window; `restore` also restores its column if collapsed.
+    pub fn activate_window(&mut self, window: &W::Id, restore: bool) -> bool {
         let column_idx = self.columns.iter().position(|col| col.contains(window));
         let Some(column_idx) = column_idx else {
             return false;
         };
         let column = &mut self.columns[column_idx];
 
-        let was_collapsed = column.collapsed;
+        let was_collapsed = restore && column.collapsed;
         if was_collapsed {
             column.collapsed = false;
             column.update_tile_sizes(false);

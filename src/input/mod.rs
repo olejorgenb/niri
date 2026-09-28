@@ -2859,6 +2859,40 @@ impl State {
         self.niri.queue_redraw_all();
     }
 
+    /// Activates a window in response to a click or tap.
+    ///
+    /// A single click on a collapsed column's strip only focuses it; a second click within
+    /// [`DOUBLE_CLICK_TIME`] restores it. Returns whether the column was restored.
+    fn activate_window_on_click(&mut self, window: &smithay::desktop::Window) -> bool {
+        let layout = &mut self.niri.layout;
+        if !layout.is_window_collapsed(window) {
+            layout.activate_window(window);
+            return false;
+        }
+
+        let time = get_monotonic_time();
+        let is_double_click = layout
+            .windows()
+            .find(|(_, mapped)| mapped.window == *window)
+            .is_some_and(|(_, mapped)| {
+                let cell = mapped.last_collapsed_click();
+                let last = cell.replace(Some(time));
+                let is_double =
+                    last.is_some_and(|last| time.saturating_sub(last) <= DOUBLE_CLICK_TIME);
+                if is_double {
+                    cell.set(None);
+                }
+                is_double
+            });
+
+        if is_double_click {
+            layout.activate_window(window);
+        } else {
+            layout.activate_window_without_restoring(window);
+        }
+        is_double_click
+    }
+
     fn on_pointer_button<I: InputBackend>(&mut self, event: I::PointerButtonEvent) {
         let pointer = self.niri.seat.get_pointer().unwrap();
 
@@ -3037,15 +3071,7 @@ impl State {
 
             if let Some(mapped) = self.niri.window_under_cursor() {
                 let window = mapped.window.clone();
-
-                // Restoring changes the surface under the pointer. Consume both
-                // halves of this click rather than forwarding it to that surface.
-                if self.niri.layout.is_window_collapsed(&window) && !pointer.is_grabbed() {
-                    self.niri.layout.activate_window(&window);
-                    self.niri.suppressed_buttons.insert(button_code);
-                    self.niri.queue_redraw_all();
-                    return;
-                }
+                let is_collapsed = self.niri.layout.is_window_collapsed(&window);
 
                 // Check if we need to start an interactive move.
                 if button == Some(MouseButton::Left) && !pointer.is_grabbed() {
@@ -3054,7 +3080,7 @@ impl State {
                         let location = pointer.current_location();
 
                         if !is_overview_open {
-                            self.niri.layout.activate_window(&window);
+                            self.niri.layout.activate_window_without_restoring(&window);
                         }
 
                         let start_data = PointerGrabStartData {
@@ -3082,8 +3108,12 @@ impl State {
                         }
                     }
                 }
-                // Check if we need to start an interactive resize.
-                else if button == Some(MouseButton::Right) && !pointer.is_grabbed() {
+                // Check if we need to start an interactive resize. Collapsed strips can't be
+                // resized.
+                else if button == Some(MouseButton::Right)
+                    && !pointer.is_grabbed()
+                    && !is_collapsed
+                {
                     let mod_down = modifiers_from_state(mods).contains(mod_key.to_modifiers());
                     if mod_down {
                         let location = pointer.current_location();
@@ -3154,7 +3184,18 @@ impl State {
                 }
 
                 if !is_overview_open {
-                    self.niri.layout.activate_window(&window);
+                    if button == Some(MouseButton::Left) && !pointer.is_grabbed() {
+                        if self.activate_window_on_click(&window) {
+                            // Restoring puts the client under the pointer; keep the rest of the
+                            // double click away from it.
+                            self.niri.suppressed_buttons.insert(button_code);
+                            self.niri.layer_shell_on_demand_focus = None;
+                            self.niri.queue_redraw_all();
+                            return;
+                        }
+                    } else {
+                        self.niri.layout.activate_window_without_restoring(&window);
+                    }
                 }
 
                 // FIXME: granular.
@@ -3816,7 +3857,11 @@ impl State {
                             }
                         }
 
-                        self.niri.layout.activate_window(&window);
+                        if is_overview_open {
+                            self.niri.layout.activate_window_without_restoring(&window);
+                        } else {
+                            self.activate_window_on_click(&window);
+                        }
 
                         // FIXME: granular.
                         self.niri.queue_redraw_all();
@@ -4325,7 +4370,7 @@ impl State {
                 );
                 handle.set_grab(self, grab, serial);
             } else if let Some((window, _)) = under.window {
-                self.niri.layout.activate_window(&window);
+                self.activate_window_on_click(&window);
 
                 // Check if we need to start a touch move grab.
                 if mod_down {

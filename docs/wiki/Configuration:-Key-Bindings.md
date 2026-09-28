@@ -191,9 +191,10 @@ binds {
 
 The IPC equivalent is `niri msg action toggle-column-collapsed`.
 Column navigation can select the strip; the hidden application does not receive
-keyboard input. Invoke the action again or click the strip to restore it.
-Explicitly focusing its window (for example, from the window picker) also
-restores the column. Hovering over the strip does not restore it.
+keyboard input. Clicking or tapping the strip selects it the same way; invoke the
+action again or double-click the strip to restore it. Explicitly focusing its
+window (for example, from the window picker) also restores the column. Hovering
+over the strip does not restore it.
 
 This initial implementation does nothing for stacked, tabbed, fullscreen, or
 maximized-to-edges columns, or when a floating window is focused. Adding another

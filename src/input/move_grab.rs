@@ -97,7 +97,8 @@ impl MoveGrab {
                     }
                 }
 
-                layout.activate_window(&self.window);
+                // Like a plain click, this doesn't restore a collapsed column.
+                layout.activate_window_without_restoring(&self.window);
             }
             GestureState::Move => layout.interactive_move_end(&self.window),
             GestureState::ViewOffset => {
