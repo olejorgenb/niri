@@ -1,4 +1,4 @@
-//! Compositor-owned presentation of a collapsed column.
+//! Compositor-owned presentation of a collapsed column or of a collapsed window in a column.
 use std::cell::RefCell;
 
 use anyhow::Result;
@@ -7,35 +7,40 @@ use pangocairo::cairo::{Context, Format, ImageSurface};
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::element::Kind;
 use smithay::backend::renderer::gles::{GlesRenderer, GlesTexture};
-use smithay::utils::{Logical, Point, Transform};
+use smithay::utils::{Logical, Point, Size, Transform};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
 use crate::render_helpers::texture::{TextureBuffer, TextureRenderElement};
 
+/// Width of a collapsed column's vertical strip.
 pub(super) const COLLAPSED_WIDTH: f64 = 32.;
+/// Height of a collapsed window's horizontal row within its column.
+pub(super) const COLLAPSED_HEIGHT: f64 = 32.;
 
+/// Title strip with a cached texture: vertical for a collapsed column, horizontal for a collapsed
+/// window within a column.
 #[derive(Debug, Default)]
-pub(super) struct CollapsedColumn {
+pub(super) struct CollapsedStrip {
     cache: RefCell<Option<CachedStrip>>,
 }
 
 #[derive(Debug)]
 struct CachedStrip {
     title: String,
-    height: f64,
+    size: Size<f64, Logical>,
     scale: f64,
     focused: bool,
     texture: TextureBuffer<GlesTexture>,
 }
 
-impl CollapsedColumn {
-    #[allow(clippy::too_many_arguments)]
+impl CollapsedStrip {
+    /// Renders a strip of `size`; titles run vertically when it is taller than wide.
     pub fn render(
         &self,
         renderer: &mut GlesRenderer,
         location: Point<f64, Logical>,
-        height: f64,
+        size: Size<f64, Logical>,
         scale: f64,
         focused: bool,
         title: &str,
@@ -43,14 +48,14 @@ impl CollapsedColumn {
         let mut cache = self.cache.borrow_mut();
         if !cache.as_ref().is_some_and(|cached| {
             cached.title == title
-                && cached.height == height
+                && cached.size == size
                 && cached.scale == scale
                 && cached.focused == focused
         }) {
-            let texture = render_strip(renderer, title, height, scale, focused).ok()?;
+            let texture = render_strip(renderer, title, size, scale, focused).ok()?;
             *cache = Some(CachedStrip {
                 title: title.to_owned(),
-                height,
+                size,
                 scale,
                 focused,
                 texture,
@@ -70,10 +75,14 @@ impl CollapsedColumn {
     }
 }
 
-fn title_rows(title: &str, capacity: usize) -> Vec<String> {
-    let mut rows: Vec<_> = title
+fn visible_graphemes(title: &str) -> impl Iterator<Item = &str> {
+    title
         .graphemes(true)
         .filter(|g| !g.chars().any(char::is_control))
+}
+
+fn title_rows(title: &str, capacity: usize) -> Vec<String> {
+    let mut rows: Vec<_> = visible_graphemes(title)
         .take(capacity.saturating_add(1))
         .map(str::to_owned)
         .collect();
@@ -89,13 +98,13 @@ fn title_rows(title: &str, capacity: usize) -> Vec<String> {
 fn render_strip(
     renderer: &mut GlesRenderer,
     title: &str,
-    height: f64,
+    size: Size<f64, Logical>,
     scale: f64,
     focused: bool,
 ) -> Result<TextureBuffer<GlesTexture>> {
-    let width = (COLLAPSED_WIDTH * scale).round().clamp(1., 16383.) as i32;
-    let height_px = (height * scale).round().clamp(1., 16383.) as i32;
-    let surface = ImageSurface::create(Format::ARgb32, width, height_px)?;
+    let width_px = (size.w * scale).round().clamp(1., 16383.) as i32;
+    let height_px = (size.h * scale).round().clamp(1., 16383.) as i32;
+    let surface = ImageSurface::create(Format::ARgb32, width_px, height_px)?;
     let cr = Context::new(&surface)?;
     cr.scale(scale, scale);
     cr.set_source_rgb(0.12, 0.14, 0.18);
@@ -103,7 +112,7 @@ fn render_strip(
     if focused {
         cr.set_source_rgb(0.5, 0.75, 1.);
         cr.set_line_width(2.);
-        cr.rectangle(1., 1., COLLAPSED_WIDTH - 2., (height - 2.).max(0.));
+        cr.rectangle(1., 1., (size.w - 2.).max(0.), (size.h - 2.).max(0.));
         cr.stroke()?;
     }
 
@@ -113,11 +122,21 @@ fn render_strip(
     layout.set_font_description(Some(&font));
     layout.set_single_paragraph_mode(true);
     cr.set_source_rgb(0.95, 0.95, 0.95);
-    let capacity = ((height - 16.).max(0.) / 20.).floor() as usize;
-    for (idx, row) in title_rows(title, capacity).iter().enumerate() {
-        layout.set_text(row);
-        let (w, _) = layout.pixel_size();
-        cr.move_to((COLLAPSED_WIDTH - f64::from(w)) / 2., 8. + idx as f64 * 20.);
+    if size.h > size.w {
+        let capacity = ((size.h - 16.).max(0.) / 20.).floor() as usize;
+        for (idx, row) in title_rows(title, capacity).iter().enumerate() {
+            layout.set_text(row);
+            let (w, _) = layout.pixel_size();
+            cr.move_to((size.w - f64::from(w)) / 2., 8. + idx as f64 * 20.);
+            pangocairo::functions::show_layout(&cr, &layout);
+        }
+    } else {
+        let text: String = visible_graphemes(title).take(1000).collect();
+        layout.set_text(&text);
+        layout.set_width(((size.w - 16.).max(0.) * f64::from(pango::SCALE)) as i32);
+        layout.set_ellipsize(pango::EllipsizeMode::End);
+        let (_, h) = layout.pixel_size();
+        cr.move_to(8., (size.h - f64::from(h)) / 2.);
         pangocairo::functions::show_layout(&cr, &layout);
     }
     drop(layout);
@@ -127,7 +146,7 @@ fn render_strip(
         renderer,
         &data,
         Fourcc::Argb8888,
-        (width, height_px),
+        (width_px, height_px),
         false,
         scale,
         Transform::Normal,

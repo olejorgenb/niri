@@ -82,6 +82,7 @@ fn build_ui(app: &adw::Application) {
     };
 
     s.add(Layout::collapse_column, "Layout - Collapse Column");
+    s.add(Layout::collapse_window, "Layout - Collapse Window");
     s.add(Window::freeform, "Freeform Window");
     s.add(Window::fixed_size, "Fixed Size Window");
     s.add(

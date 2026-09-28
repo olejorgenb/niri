@@ -1159,6 +1159,12 @@ impl<W: LayoutElement> Workspace<W> {
         self.scrolling.is_window_collapsed(window)
     }
 
+    pub fn toggle_window_collapsed(&mut self) {
+        if !self.floating_is_active.get() {
+            self.scrolling.toggle_window_collapsed();
+        }
+    }
+
     pub fn toggle_column_collapsed(&mut self) {
         if !self.floating_is_active.get() {
             self.scrolling.toggle_column_collapsed();

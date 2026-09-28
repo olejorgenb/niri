@@ -2255,6 +2255,15 @@ impl<W: LayoutElement> Layout<W> {
         }
     }
 
+    pub fn toggle_window_collapsed(&mut self) {
+        if self.interactive_move.is_some() {
+            return;
+        }
+        if let Some(workspace) = self.active_workspace_mut() {
+            workspace.toggle_window_collapsed();
+        }
+    }
+
     pub fn is_window_collapsed(&self, window: &W::Id) -> bool {
         self.workspaces()
             .any(|(_, _, ws)| ws.is_window_collapsed(window))

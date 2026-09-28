@@ -10,6 +10,12 @@ way, and the action or a double-click restores it. Explicit window activation
 also restores it. Size actions on a collapsed column are ignored. Width/font/
 colors are not yet configurable. See the key-binding documentation for supported transitions.
 
+`toggle-window-collapsed` applies the same idea to one window within a column:
+it becomes a 32-pixel title row spanning the column, and the column's other
+windows take over its height. The column caches the row height in its per-tile
+data and skips the window in size requests, so the client keeps its size. A
+column always keeps one expanded window.
+
 ## Assessment
 
 The action operates on a whole column, as clarified by the user. Feasible

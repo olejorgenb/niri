@@ -8,6 +8,7 @@ use smithay::backend::renderer::element::{Element, Kind};
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::utils::{Logical, Point, Rectangle, Scale, Size};
 
+use super::collapsed_column::CollapsedStrip;
 use super::focus_ring::{FocusRing, FocusRingRenderElement};
 use super::opening_window::{OpenAnimation, OpeningWindowRenderElement};
 use super::shadow::Shadow;
@@ -49,6 +50,9 @@ pub struct Tile<W: LayoutElement> {
 
     /// The shadow around the window.
     shadow: Shadow,
+
+    /// Title row drawn in place of the window while it is collapsed within its column.
+    pub(super) collapsed_row: CollapsedStrip,
 
     /// This tile's current sizing mode.
     ///
@@ -195,6 +199,7 @@ impl<W: LayoutElement> Tile<W> {
             window,
             border: FocusRing::new(border_config.into()),
             focus_ring: FocusRing::new(focus_ring_config),
+            collapsed_row: CollapsedStrip::default(),
             shadow: Shadow::new(shadow_config),
             sizing_mode,
             fullscreen_backdrop: SolidColorBuffer::new((0., 0.), [0., 0., 0., 1.]),
@@ -868,6 +873,7 @@ impl<W: LayoutElement> Tile<W> {
     pub fn ipc_layout_template(&self) -> WindowLayout {
         WindowLayout {
             is_column_collapsed: false,
+            is_window_collapsed: false,
             pos_in_scrolling_layout: None,
             tile_size: self.tile_size().into(),
             window_size: self.window().size().into(),

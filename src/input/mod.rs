@@ -1659,6 +1659,10 @@ impl State {
                 // FIXME: granular
                 self.niri.queue_redraw_all();
             }
+            Action::ToggleWindowCollapsed => {
+                self.niri.layout.toggle_window_collapsed();
+                self.niri.queue_redraw_all();
+            }
             Action::ToggleColumnCollapsed => {
                 self.niri.layout.toggle_column_collapsed();
                 self.niri.queue_redraw_all();
