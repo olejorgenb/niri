@@ -9,6 +9,7 @@ use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::utils::{Logical, Point, Rectangle, Scale, Serial, Size};
 
 use super::closing_window::{ClosingWindow, ClosingWindowRenderElement};
+use super::label::{self, Insets};
 use super::scrolling::ColumnWidth;
 use super::tile::{Tile, TileRenderElement, TileRenderSnapshot};
 use super::workspace::{InteractiveResize, ResolvedSize};
@@ -340,9 +341,14 @@ impl<W: LayoutElement> FloatingSpace<W> {
         })
     }
 
-    pub fn new_window_toplevel_bounds(&self, rules: &ResolvedWindowRules) -> Size<i32, Logical> {
+    /// Insets of a new tile for a window with these rules, before it has a tile.
+    fn new_window_insets(&self, rules: &ResolvedWindowRules) -> Insets {
         let border_config = self.options.layout.border.merged_with(&rules.border);
-        compute_toplevel_bounds(border_config, self.working_area.size)
+        label::normal_insets(label::border_width(&border_config, self.scale))
+    }
+
+    pub fn new_window_toplevel_bounds(&self, rules: &ResolvedWindowRules) -> Size<i32, Logical> {
+        compute_toplevel_bounds(self.new_window_insets(rules), self.working_area.size)
     }
 
     /// Returns the geometry of the active tile relative to and clamped to the working area.
@@ -1164,6 +1170,7 @@ impl<W: LayoutElement> FloatingSpace<W> {
     pub fn refresh(&mut self, is_active: bool, is_focused: bool) {
         let active = self.active_window_id.clone();
         for tile in &mut self.tiles {
+            let insets = tile.normal_insets();
             let win = tile.window_mut();
 
             win.set_active_in_column(true);
@@ -1182,8 +1189,7 @@ impl<W: LayoutElement> FloatingSpace<W> {
                 .map(|resize| resize.data);
             win.set_interactive_resize(resize_data);
 
-            let border_config = self.options.layout.border.merged_with(&win.rules().border);
-            let bounds = compute_toplevel_bounds(border_config, self.working_area.size);
+            let bounds = compute_toplevel_bounds(insets, self.working_area.size);
             win.set_bounds(bounds);
 
             // If transactions are disabled, also disable combined throttling, for more
@@ -1246,17 +1252,12 @@ impl<W: LayoutElement> FloatingSpace<W> {
         height: Option<PresetSize>,
         rules: &ResolvedWindowRules,
     ) -> Size<i32, Logical> {
-        let border = self.options.layout.border.merged_with(&rules.border);
+        let insets = self.new_window_insets(rules);
 
-        let resolve = |size: Option<PresetSize>, working_area_size: f64| {
+        let resolve = |size: Option<PresetSize>, working_area_size: f64, inset: f64| {
             if let Some(size) = size {
                 let size = match resolve_preset_size(size, working_area_size) {
-                    ResolvedSize::Tile(mut size) => {
-                        if !border.off {
-                            size -= border.width * 2.;
-                        }
-                        size
-                    }
+                    ResolvedSize::Tile(size) => size - inset,
                     ResolvedSize::Window(size) => size,
                 };
 
@@ -1266,8 +1267,8 @@ impl<W: LayoutElement> FloatingSpace<W> {
             }
         };
 
-        let width = resolve(width, self.working_area.size.w);
-        let height = resolve(height, self.working_area.size.h);
+        let width = resolve(width, self.working_area.size.w, insets.horizontal());
+        let height = resolve(height, self.working_area.size.h, insets.vertical());
 
         Size::from((width, height))
     }
@@ -1389,17 +1390,12 @@ impl<W: LayoutElement> FloatingSpace<W> {
 }
 
 fn compute_toplevel_bounds(
-    border_config: niri_config::Border,
+    insets: Insets,
     working_area_size: Size<f64, Logical>,
 ) -> Size<i32, Logical> {
-    let mut border = 0.;
-    if !border_config.off {
-        border = border_config.width * 2.;
-    }
-
     Size::from((
-        f64::max(working_area_size.w - border, 1.),
-        f64::max(working_area_size.h - border, 1.),
+        f64::max(working_area_size.w - insets.horizontal(), 1.),
+        f64::max(working_area_size.h - insets.vertical(), 1.),
     ))
     .to_i32_floor()
 }

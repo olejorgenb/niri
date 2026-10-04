@@ -12,6 +12,7 @@ use smithay::utils::{Logical, Point, Rectangle, Scale, Serial, Size};
 
 use super::closing_window::{ClosingWindow, ClosingWindowRenderElement};
 use super::collapsed_column::{CollapsedStrip, COLLAPSED_HEIGHT, COLLAPSED_WIDTH};
+use super::label::{self, Insets};
 use super::monitor::InsertPosition;
 use super::tab_indicator::{TabIndicator, TabIndicatorRenderElement, TabInfo};
 use super::tile::{Tile, TileRenderElement, TileRenderSnapshot};
@@ -468,8 +469,14 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         col.pending_sizing_mode().is_fullscreen()
     }
 
-    pub fn new_window_toplevel_bounds(&self, rules: &ResolvedWindowRules) -> Size<i32, Logical> {
+    /// Insets of a new tile for a window with these rules, before it has a tile.
+    fn new_window_insets(&self, rules: &ResolvedWindowRules) -> Insets {
         let border_config = self.options.layout.border.merged_with(&rules.border);
+        label::normal_insets(label::border_width(&border_config, self.scale))
+    }
+
+    pub fn new_window_toplevel_bounds(&self, rules: &ResolvedWindowRules) -> Size<i32, Logical> {
+        let insets = self.new_window_insets(rules);
 
         let display_mode = rules
             .default_column_display
@@ -482,7 +489,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         };
 
         compute_toplevel_bounds(
-            border_config,
+            insets,
             self.working_area.size,
             extra_size,
             self.options.layout.gaps,
@@ -495,7 +502,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         height: Option<PresetSize>,
         rules: &ResolvedWindowRules,
     ) -> Size<i32, Logical> {
-        let border = self.options.layout.border.merged_with(&rules.border);
+        let insets = self.new_window_insets(rules);
 
         let display_mode = rules
             .default_column_display
@@ -511,12 +518,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
 
         let width = if let Some(size) = width {
             let size = match resolve_preset_size(size, &self.options, working_size.w, extra.w) {
-                ResolvedSize::Tile(mut size) => {
-                    if !border.off {
-                        size -= border.width * 2.;
-                    }
-                    size
-                }
+                ResolvedSize::Tile(size) => size - insets.horizontal(),
                 ResolvedSize::Window(size) => size,
             };
 
@@ -525,19 +527,12 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             0
         };
 
-        let mut full_height = self.working_area.size.h - self.options.layout.gaps * 2.;
-        if !border.off {
-            full_height -= border.width * 2.;
-        }
+        let full_height =
+            self.working_area.size.h - self.options.layout.gaps * 2. - insets.vertical();
 
         let height = if let Some(height) = height {
             let height = match resolve_preset_size(height, &self.options, working_size.h, extra.h) {
-                ResolvedSize::Tile(mut size) => {
-                    if !border.off {
-                        size -= border.width * 2.;
-                    }
-                    size
-                }
+                ResolvedSize::Tile(size) => size - insets.vertical(),
                 ResolvedSize::Window(size) => size,
             };
             f64::min(height, full_height)
@@ -4082,6 +4077,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             };
 
             for (tile_idx, tile) in col.tiles.iter_mut().enumerate() {
+                let insets = tile.normal_insets();
                 let win = tile.window_mut();
 
                 let active_in_column = col.active_tile_idx == tile_idx;
@@ -4100,9 +4096,8 @@ impl<W: LayoutElement> ScrollingSpace<W> {
 
                 win.set_interactive_resize(col_resize_data);
 
-                let border_config = self.options.layout.border.merged_with(&win.rules().border);
                 let bounds = compute_toplevel_bounds(
-                    border_config,
+                    insets,
                     self.working_area.size,
                     extra_size,
                     self.options.layout.gaps,
@@ -6140,19 +6135,20 @@ fn compute_working_area(
 }
 
 fn compute_toplevel_bounds(
-    border_config: niri_config::Border,
+    insets: Insets,
     working_area_size: Size<f64, Logical>,
     extra_size: Size<f64, Logical>,
     gaps: f64,
 ) -> Size<i32, Logical> {
-    let mut border = 0.;
-    if !border_config.off {
-        border = border_config.width * 2.;
-    }
-
     Size::from((
-        f64::max(working_area_size.w - gaps * 2. - extra_size.w - border, 1.),
-        f64::max(working_area_size.h - gaps * 2. - extra_size.h - border, 1.),
+        f64::max(
+            working_area_size.w - gaps * 2. - extra_size.w - insets.horizontal(),
+            1.,
+        ),
+        f64::max(
+            working_area_size.h - gaps * 2. - extra_size.h - insets.vertical(),
+            1.,
+        ),
     ))
     .to_i32_floor()
 }

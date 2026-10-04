@@ -10,6 +10,7 @@ use smithay::utils::{Logical, Point, Rectangle, Scale, Size};
 
 use super::collapsed_column::CollapsedStrip;
 use super::focus_ring::{FocusRing, FocusRingRenderElement};
+use super::label::{self, Insets};
 use super::opening_window::{OpenAnimation, OpeningWindowRenderElement};
 use super::shadow::Shadow;
 use super::{
@@ -44,6 +45,11 @@ pub struct Tile<W: LayoutElement> {
 
     /// The border around the window.
     border: FocusRing,
+
+    /// Space between the tile edges and the window in normal sizing mode.
+    ///
+    /// Cached from the border; recomputed whenever the border config is re-derived.
+    insets: Insets,
 
     /// The focus ring around the window.
     focus_ring: FocusRing,
@@ -195,9 +201,10 @@ impl<W: LayoutElement> Tile<W> {
         let shadow_config = options.layout.shadow.merged_with(&rules.shadow);
         let sizing_mode = window.sizing_mode();
 
-        Self {
+        let mut rv = Self {
             window,
             border: FocusRing::new(border_config.into()),
+            insets: Insets::default(),
             focus_ring: FocusRing::new(focus_ring_config),
             collapsed_row: CollapsedStrip::default(),
             shadow: Shadow::new(shadow_config),
@@ -221,7 +228,9 @@ impl<W: LayoutElement> Tile<W> {
             scale,
             clock,
             options,
-        }
+        };
+        rv.insets = rv.compute_normal_insets();
+        rv
     }
 
     pub fn update_config(
@@ -249,6 +258,7 @@ impl<W: LayoutElement> Tile<W> {
         let mut border_config = self.options.layout.border.merged_with(&rules.border);
         border_config.width = round_max1(border_config.width);
         self.border.update_config(border_config.into());
+        self.insets = self.compute_normal_insets();
 
         let mut focus_ring_config = self
             .options
@@ -291,10 +301,9 @@ impl<W: LayoutElement> Tile<W> {
                 if prev_sizing_mode.is_fullscreen() {
                     tile_size.w = f64::max(tile_size.w, self.view_size.w);
                     tile_size.h = f64::max(tile_size.h, self.view_size.h);
-                } else if prev_sizing_mode.is_normal() && !self.border.is_off() {
-                    let width = self.border.width();
-                    tile_size.w += width * 2.;
-                    tile_size.h += width * 2.;
+                } else if prev_sizing_mode.is_normal() {
+                    tile_size.w += self.insets.horizontal();
+                    tile_size.h += self.insets.vertical();
                 }
 
                 tile_size.w = tile_size_from.w + (tile_size.w - tile_size_from.w) * val;
@@ -330,10 +339,9 @@ impl<W: LayoutElement> Tile<W> {
                 if prev_sizing_mode.is_fullscreen() {
                     tile_size.w = f64::max(tile_size.w, self.view_size.w);
                     tile_size.h = f64::max(tile_size.h, self.view_size.h);
-                } else if prev_sizing_mode.is_normal() && !self.border.is_off() {
-                    let width = self.border.width();
-                    tile_size.w += width * 2.;
-                    tile_size.h += width * 2.;
+                } else if prev_sizing_mode.is_normal() {
+                    tile_size.w += self.insets.horizontal();
+                    tile_size.h += self.insets.vertical();
                 }
 
                 let fullscreen_from = if prev_sizing_mode.is_fullscreen() {
@@ -399,6 +407,7 @@ impl<W: LayoutElement> Tile<W> {
         let mut border_config = self.options.layout.border.merged_with(&rules.border);
         border_config.width = round_max1(border_config.width);
         self.border.update_config(border_config.into());
+        self.insets = self.compute_normal_insets();
 
         let mut focus_ring_config = self
             .options
@@ -745,6 +754,29 @@ impl<W: LayoutElement> Tile<W> {
         Some(self.border.width())
     }
 
+    fn compute_normal_insets(&self) -> Insets {
+        let border_width = if self.border.is_off() {
+            0.
+        } else {
+            self.border.width()
+        };
+        label::normal_insets(border_width)
+    }
+
+    /// Insets as if in normal sizing mode, regardless of the current sizing mode.
+    pub fn normal_insets(&self) -> Insets {
+        self.insets
+    }
+
+    /// Insets in the current sizing mode: zero unless normal.
+    pub fn effective_insets(&self) -> Insets {
+        if self.sizing_mode.is_normal() {
+            self.insets
+        } else {
+            Insets::default()
+        }
+    }
+
     /// Returns the location of the window's visual geometry within this Tile.
     pub fn window_loc(&self) -> Point<f64, Logical> {
         let mut loc = Point::from((0., 0.));
@@ -752,16 +784,21 @@ impl<W: LayoutElement> Tile<W> {
         let window_size = self.animated_window_size();
         let target_size = self.animated_tile_size();
 
-        // Center the window within its tile.
+        // Center the window within its tile, then shift it by the inset asymmetry.
         //
         // - Without borders, the sizes match, so this difference is zero.
-        // - Borders always match from all sides, so this difference is pre-rounded to physical.
+        // - In normal sizing mode, tile = window + insets, so this places the window at (left,
+        //   top).
         // - In fullscreen, if the window is smaller than the tile, then it gets centered, otherwise
         //   the tile size matches the window.
-        // - During animations, the window remains centered within the tile; this is important for
-        //   the to/from fullscreen animation.
+        // - During animations, the window remains centered within the tile, and the asymmetry fades
+        //   with the expanded progress; this is important for the to/from fullscreen animation.
+        let insets = self.insets;
+        let asymmetry = 1. - self.expanded_progress();
         loc.x += (target_size.w - window_size.w) / 2.;
         loc.y += (target_size.h - window_size.h) / 2.;
+        loc.x += (insets.left - insets.right) / 2. * asymmetry;
+        loc.y += (insets.top - insets.bottom) / 2. * asymmetry;
 
         // Round to physical pixels.
         loc = loc
@@ -782,10 +819,9 @@ impl<W: LayoutElement> Tile<W> {
             return size;
         }
 
-        if let Some(width) = self.effective_border_width() {
-            size.w += width * 2.;
-            size.h += width * 2.;
-        }
+        let insets = self.effective_insets();
+        size.w += insets.horizontal();
+        size.h += insets.vertical();
 
         size
     }
@@ -801,10 +837,9 @@ impl<W: LayoutElement> Tile<W> {
             return size;
         }
 
-        if let Some(width) = self.effective_border_width() {
-            size.w += width * 2.;
-            size.h += width * 2.;
-        }
+        let insets = self.effective_insets();
+        size.w += insets.horizontal();
+        size.h += insets.vertical();
 
         size
     }
@@ -914,11 +949,10 @@ impl<W: LayoutElement> Tile<W> {
         animate: bool,
         transaction: Option<Transaction>,
     ) {
-        // Can't go through effective_border_width() because we might be fullscreen.
-        if !self.border.is_off() {
-            let width = self.border.width();
-            size.w = f64::max(1., size.w - width * 2.);
-            size.h = f64::max(1., size.h - width * 2.);
+        // Can't go through effective_insets() because we might be fullscreen.
+        if self.has_normal_decorations() {
+            size.w = f64::max(1., size.w - self.insets.horizontal());
+            size.h = f64::max(1., size.h - self.insets.vertical());
         }
 
         // The size request has to be i32 unfortunately, due to Wayland. We floor here instead of
@@ -933,35 +967,27 @@ impl<W: LayoutElement> Tile<W> {
     }
 
     pub fn tile_width_for_window_width(&self, size: f64) -> f64 {
-        if self.border.is_off() {
-            size
-        } else {
-            size + self.border.width() * 2.
-        }
+        size + self.insets.horizontal()
     }
 
     pub fn tile_height_for_window_height(&self, size: f64) -> f64 {
-        if self.border.is_off() {
-            size
-        } else {
-            size + self.border.width() * 2.
-        }
+        size + self.insets.vertical()
     }
 
     pub fn window_width_for_tile_width(&self, size: f64) -> f64 {
-        if self.border.is_off() {
-            size
-        } else {
-            size - self.border.width() * 2.
-        }
+        size - self.insets.horizontal()
     }
 
     pub fn window_height_for_tile_height(&self, size: f64) -> f64 {
-        if self.border.is_off() {
-            size
-        } else {
-            size - self.border.width() * 2.
-        }
+        size - self.insets.vertical()
+    }
+
+    /// Whether the tile has any decorations taking space in normal sizing mode.
+    ///
+    /// This is separate from `!normal_insets().is_zero()` to keep the 1 px clamps of a border that
+    /// is on with a zero width.
+    fn has_normal_decorations(&self) -> bool {
+        !self.border.is_off() || !self.insets.is_zero()
     }
 
     pub fn request_maximized(
@@ -990,15 +1016,13 @@ impl<W: LayoutElement> Tile<W> {
     pub fn min_size_nonfullscreen(&self) -> Size<f64, Logical> {
         let mut size = self.window.min_size().to_f64();
 
-        // Can't go through effective_border_width() because we might be fullscreen.
-        if !self.border.is_off() {
-            let width = self.border.width();
-
+        // Can't go through effective_insets() because we might be fullscreen.
+        if self.has_normal_decorations() {
             size.w = f64::max(1., size.w);
             size.h = f64::max(1., size.h);
 
-            size.w += width * 2.;
-            size.h += width * 2.;
+            size.w += self.insets.horizontal();
+            size.h += self.insets.vertical();
         }
 
         size
@@ -1007,16 +1031,12 @@ impl<W: LayoutElement> Tile<W> {
     pub fn max_size_nonfullscreen(&self) -> Size<f64, Logical> {
         let mut size = self.window.max_size().to_f64();
 
-        // Can't go through effective_border_width() because we might be fullscreen.
-        if !self.border.is_off() {
-            let width = self.border.width();
-
-            if size.w > 0. {
-                size.w += width * 2.;
-            }
-            if size.h > 0. {
-                size.h += width * 2.;
-            }
+        // Can't go through effective_insets() because we might be fullscreen.
+        if size.w > 0. {
+            size.w += self.insets.horizontal();
+        }
+        if size.h > 0. {
+            size.h += self.insets.vertical();
         }
 
         size
@@ -1559,6 +1579,8 @@ impl<W: LayoutElement> Tile<W> {
         use approx::assert_abs_diff_eq;
 
         assert_eq!(self.sizing_mode, self.window.sizing_mode());
+
+        assert_eq!(self.insets, self.compute_normal_insets());
 
         let scale = self.scale;
         let size = self.tile_size();

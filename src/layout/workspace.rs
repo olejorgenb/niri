@@ -24,7 +24,7 @@ use super::scrolling::{
 use super::shadow::Shadow;
 use super::tile::{Tile, TileRenderSnapshot};
 use super::{
-    ActivateWindow, HitType, InsertPosition, InteractiveResizeData, LayoutElement, Options,
+    label, ActivateWindow, HitType, InsertPosition, InteractiveResizeData, LayoutElement, Options,
     RemovedTile, SizeFrac,
 };
 use crate::animation::Clock;
@@ -898,12 +898,11 @@ impl<W: LayoutElement> Workspace<W> {
             PresetSize::Fixed(fixed) => {
                 let mut fixed = f64::from(fixed);
 
-                // Add border width since ColumnWidth includes borders.
+                // Add insets since ColumnWidth includes borders and labels.
                 let rules = window.rules();
                 let border = self.options.layout.border.merged_with(&rules.border);
-                if !border.off {
-                    fixed += border.width * 2.;
-                }
+                let scale = self.scale.fractional_scale();
+                fixed += label::normal_insets(label::border_width(&border, scale)).horizontal();
 
                 ColumnWidth::Fixed(fixed)
             }
