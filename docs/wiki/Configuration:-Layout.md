@@ -88,6 +88,14 @@ layout {
         // gradient from="#ffbb6680" to="#ffc88080" angle=45 relative-to="workspace-view"
     }
 
+    labels {
+        text-height 20
+        color-only-height 4
+        font "sans 11"
+        inactive-dim 0.25
+        inactive-desaturate 0.4
+    }
+
     struts {
         // left 64
         // right 64
@@ -498,6 +506,39 @@ layout {
         // off
         color "#ffc87f80"
         gradient from="#ffbb6680" to="#ffc88080" angle=45 relative-to="workspace-view"
+    }
+}
+```
+
+### `labels`
+
+Settings for window labels: colored strips, optionally with text, that niri draws along an edge of a window.
+Labels are set [over IPC](./IPC.md#window-labels); this section controls how they look.
+
+Labels sit inside the border and take space from the window, like the border does.
+All labels on the same edge meld into one strip, which gets one segment per label.
+
+`text-height` sets the thickness of an edge that has at least one label with text, in logical pixels.
+`color-only-height` sets the thickness of an edge that only has labels without text.
+So adding the first text label to an edge, or removing the last one, resizes the window, but changing a label's color or text does not.
+
+`font` sets the font for label text, as a [Pango font description](https://docs.gtk.org/Pango/type_func.FontDescription.from_string.html).
+Without a size, the text is sized to fit the strip.
+
+`inactive-dim` and `inactive-desaturate` control how labels of unfocused windows are drawn, from 0 (unchanged) to 1.
+The color is first desaturated, then darkened towards black.
+
+Labels are hidden for fullscreen and maximized windows.
+Left and right labels take space, but aren't drawn yet.
+
+```kdl
+layout {
+    labels {
+        text-height 24
+        color-only-height 6
+        font "monospace bold 12"
+        inactive-dim 0.4
+        inactive-desaturate 0.6
     }
 }
 ```

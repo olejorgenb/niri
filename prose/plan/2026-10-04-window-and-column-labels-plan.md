@@ -1,6 +1,7 @@
 # Plan: labels on windows and columns
 
-Status: **ready for implementation** (M1–M3 in detail, M4–M5 outlined).
+Status: **M1 done** on `feat/labels` (2026-10-05); M2–M3 ready for
+implementation, M4–M5 outlined.
 Written 2026-10-04 against `758168e8` (`piri-v26.04`). The user reviewed and
 agreed to every decision and trade-off below on 2026-10-04. Implements
 `prose/idea/2026-10-04-window-and-column-labels.md`; read that first for the
@@ -374,7 +375,55 @@ Manual changes:
 Each numbered step is one commit, unless it says otherwise. Run clippy and the
 test suite before each commit.
 
-### M1: window labels via IPC
+### M1: window labels via IPC — done
+
+**As built** (2026-10-05, commits `bdc3f541`..`HEAD` on `feat/labels`),
+deviations from the steps below:
+
+- `normal_insets(config, border_width, labels, scale)` takes the border
+  width already rounded, with 0 meaning off, instead of `&Border`.
+  `label::border_width()` does that for the pre-map sites, and
+  `strip_insets()` gives the strips alone (used for rendering).
+- `min/max_size_nonfullscreen()` and `request_tile_size()` keep their
+  1 px clamps when the border is on *or* the insets are non-zero
+  (`Tile::has_normal_decorations()`), so a border that is on with zero width
+  behaves exactly as before.
+- Floating anchoring compares the tile's left/top **normal insets** before
+  and after `tile.update_window()` (normal sizing mode only), not
+  `window_loc()`. That is the same in steady state but doesn't pick up
+  resize-animation state.
+- A label with empty text counts as colour-only.
+- The IPC→config `From` conversion uses `Color::from_str(..).unwrap_or_default()`
+  rather than `unwrap()`, so a conversion that skipped `validate_action()`
+  cannot panic.
+- `Mapped::recompute_window_rules()` doesn't touch labels yet: there are no
+  rule labels until M2. The effective list is
+  `label::effective_labels(&[], &ipc_labels)`.
+- `Column::update_config()` relayouts on a change of `text-height` or
+  `color-only-height` only, not of font or colours.
+- Layout tests: `TestWindow` became `TestWindow(Rc<Inner>, Vec<Label>)`,
+  because `labels()` returns a slice; labels change on the layout's copy
+  through `with_windows_mut()`, like the compositor. The proptest ops also
+  take a key (`0..=2`), and `arbitrary_layout_part()` randomises the two
+  strip heights.
+- Rendering: each segment is a persistent `SolidColorBuffer` or (for a
+  segment with a rounded outer corner) a `BorderRenderElement` updated in
+  place, so unchanged strips cause no damage. The outer corners of the end
+  segments follow the window's corner radius, otherwise the strip's square
+  corners poke over the border's rounded inner corners (the plan didn't
+  cover this). Text is a transparent texture over the segment colour,
+  centred in its segment, and cropped from the right when it doesn't fit.
+  The cache key is `(text, font, thickness, scale, dark_text)` rather than
+  `is_active`. Without a size in `font`, the text is 0.6 × the strip height.
+- Rendering was checked by rendering a headless EGL frame to PNG (scratch
+  test, not committed): melded top labels, colour-only bottom label,
+  inactive dimming, and seamless rounded corners at border width 4 and
+  radius 12. The visual test case also has a rounded window.
+- `niri msg windows` prints `    <key>: <side>, #rrggbbaa[, priority N][, "text"]`
+  under `  Labels:`.
+- The action docs went into a new "Window Labels" section of `IPC.md`, since
+  IPC.md has no action list.
+
 
 **1.1 Inset refactor, no behaviour change.**
 `src/layout/label.rs` with `Insets` and `normal_insets()` (labels argument
