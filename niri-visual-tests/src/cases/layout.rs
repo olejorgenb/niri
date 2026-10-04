@@ -4,7 +4,7 @@ use std::time::Duration;
 use niri::animation::Clock;
 use niri::layout::{ActivateWindow, AddWindowTarget, LayoutElement as _, Options, SizingMode};
 use niri::render_helpers::{RenderCtx, RenderTarget};
-use niri_config::{Color, OutputName, PresetSize};
+use niri_config::{Color, Label, LabelSide, OutputName, PresetSize};
 use smithay::backend::renderer::element::RenderElement;
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::desktop::layer_map_for_output;
@@ -124,6 +124,52 @@ impl Layout {
         rv.layout.focus_up();
         rv.add_step(500, |l| l.layout.toggle_window_collapsed());
         rv.add_step(2500, |l| l.layout.toggle_window_collapsed());
+        rv
+    }
+
+    pub fn labels(args: Args) -> Self {
+        let label = |key: &str, side, color, text: Option<&str>| Label {
+            key: key.to_owned(),
+            side,
+            color,
+            text: text.map(str::to_owned),
+            priority: 0,
+        };
+        let labels = vec![
+            label(
+                "project",
+                LabelSide::Top,
+                Color::from_rgba8_unpremul(46, 112, 200, 255),
+                Some("sunstone"),
+            ),
+            label(
+                "ssh",
+                LabelSide::Top,
+                Color::from_rgba8_unpremul(220, 60, 50, 255),
+                Some("prod"),
+            ),
+            label(
+                "status",
+                LabelSide::Bottom,
+                Color::from_rgba8_unpremul(240, 200, 60, 255),
+                None,
+            ),
+        ];
+
+        let mut rv = Self::new(args);
+        let win = TestWindow::freeform(0).with_labels(labels.clone());
+        rv.add_window(win, Some(PresetSize::Proportion(0.3)));
+        // Rounded corners: the border's inner corners must meet the strips without gaps.
+        let win = TestWindow::freeform(1)
+            .with_corner_radius(12.)
+            .with_labels(labels);
+        rv.add_window(win, Some(PresetSize::Proportion(0.3)));
+        rv.add_window(TestWindow::freeform(2), Some(PresetSize::Proportion(0.3)));
+        rv.layout.focus_left();
+        rv.layout.focus_left();
+        // Unfocused labels are dimmed and desaturated.
+        rv.add_step(1000, |l| l.layout.focus_right());
+        rv.add_step(2000, |l| l.layout.focus_left());
         rv
     }
 

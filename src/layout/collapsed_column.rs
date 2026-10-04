@@ -75,7 +75,7 @@ impl CollapsedStrip {
     }
 }
 
-fn visible_graphemes(title: &str) -> impl Iterator<Item = &str> {
+pub(super) fn visible_graphemes(title: &str) -> impl Iterator<Item = &str> {
     title
         .graphemes(true)
         .filter(|g| !g.chars().any(char::is_control))

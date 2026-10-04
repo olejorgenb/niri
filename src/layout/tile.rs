@@ -10,7 +10,7 @@ use smithay::utils::{Logical, Point, Rectangle, Scale, Size};
 
 use super::collapsed_column::CollapsedStrip;
 use super::focus_ring::{FocusRing, FocusRingRenderElement};
-use super::label::{self, Insets};
+use super::label::{self, Insets, LabelRenderElement, LabelStrips, StripsParams};
 use super::opening_window::{OpenAnimation, OpeningWindowRenderElement};
 use super::shadow::Shadow;
 use super::{
@@ -56,6 +56,12 @@ pub struct Tile<W: LayoutElement> {
 
     /// The shadow around the window.
     shadow: Shadow,
+
+    /// Label strips along the edges of the window.
+    label_strips: LabelStrips,
+
+    /// Whether the tile was last drawn as active; inactive labels are dimmed.
+    is_active: bool,
 
     /// Title row drawn in place of the window while it is collapsed within its column.
     pub(super) collapsed_row: CollapsedStrip,
@@ -146,6 +152,7 @@ niri_render_elements! {
         Offscreen = OffscreenRenderElement,
         ExtraDamage = ExtraDamage,
         BackgroundEffect = BackgroundEffectElement,
+        Label = LabelRenderElement,
     }
 }
 
@@ -206,6 +213,8 @@ impl<W: LayoutElement> Tile<W> {
             border: FocusRing::new(border_config.into()),
             insets: Insets::default(),
             focus_ring: FocusRing::new(focus_ring_config),
+            label_strips: LabelStrips::default(),
+            is_active: false,
             collapsed_row: CollapsedStrip::default(),
             shadow: Shadow::new(shadow_config),
             sizing_mode,
@@ -475,6 +484,8 @@ impl<W: LayoutElement> Tile<W> {
     }
 
     pub fn update_render_elements(&mut self, is_active: bool, view_rect: Rectangle<f64, Logical>) {
+        self.is_active = is_active;
+
         let rules = self.window.rules();
         let animated_tile_size = self.animated_tile_size();
         let expanded_progress = self.expanded_progress();
@@ -1272,6 +1283,22 @@ impl<W: LayoutElement> Tile<W> {
                 .render_normal(ctx.r(), window_render_loc, scale, win_alpha, &mut |elem| {
                     push(clip(elem))
                 });
+        }
+
+        // Label strips go under the window, which covers their inner edges.
+        let labels = self.window.labels();
+        if !labels.is_empty() && expanded_progress < 1. {
+            let params = StripsParams {
+                config: &self.options.layout.labels,
+                labels,
+                tile_size: self.animated_tile_size(),
+                border_width: self.visual_border_width().unwrap_or(0.),
+                window_radius: radius,
+                is_active: self.is_active,
+                scale: self.scale,
+            };
+            self.label_strips
+                .render(ctx.r(), location, &params, &mut |elem| push(elem.into()));
         }
 
         if fullscreen_progress > 0. {
