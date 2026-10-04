@@ -511,6 +511,19 @@ placeholders and `unreachable!()` arms where M2 plugs in:
   (`strip_y` is the offset of the visible part within the extended rect;
   vertical strips need the x equivalent). Segment lengths along a vertical
   strip use the *strip* height, not `tile_size.h`.
+- **Visible M1 artefact that 2.2 must fix.** Horizontal strips span the full
+  inner width *and* extend under the window by the corner radius. With a
+  left/right label (space reserved, not drawn in M1) and a rounded window,
+  that extension shows in the side gutter: the top strip's colour runs
+  `radius` px below the strip, the bottom one starts `radius` px above it,
+  so the window looks like it cuts into the strips (seen in the nested
+  test: foot, radius 10, left label). Fix by drawing vertical strips *on
+  top of* that zone (push them before the horizontal strips; they start at
+  `border + strips.top`, which is inside the extension), or by limiting the
+  extension to the window's x-span `[insets.left, w - insets.right]`
+  (needs the extension as a separate square element per segment, while the
+  rounded outer corners stay on an element tall enough for the radius).
+  Check with a rounded window that has labels on three edges.
 - `strip_insets()` gives each edge's thickness and is what rendering uses;
   `normal_insets()` = border + strips.
 - M3 column labels can reuse `LabelStrips` and `StripsParams`: nothing in
