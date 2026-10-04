@@ -156,13 +156,28 @@ impl Layout {
             ),
         ];
 
+        // Vertical strips fit between the top and bottom ones.
+        let mut all_edges = labels.clone();
+        all_edges.push(label(
+            "host",
+            LabelSide::Left,
+            Color::from_rgba8_unpremul(48, 160, 80, 255),
+            Some("host"),
+        ));
+        all_edges.push(label(
+            "mark",
+            LabelSide::Right,
+            Color::from_rgba8_unpremul(160, 64, 192, 255),
+            None,
+        ));
+
         let mut rv = Self::new(args);
-        let win = TestWindow::freeform(0).with_labels(labels.clone());
+        let win = TestWindow::freeform(0).with_labels(labels);
         rv.add_window(win, Some(PresetSize::Proportion(0.3)));
         // Rounded corners: the border's inner corners must meet the strips without gaps.
         let win = TestWindow::freeform(1)
             .with_corner_radius(12.)
-            .with_labels(labels);
+            .with_labels(all_edges);
         rv.add_window(win, Some(PresetSize::Proportion(0.3)));
         rv.add_window(TestWindow::freeform(2), Some(PresetSize::Proportion(0.3)));
         rv.layout.focus_left();

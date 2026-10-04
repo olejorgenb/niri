@@ -52,7 +52,7 @@ pub use crate::debug::Debug;
 pub use crate::error::{ConfigIncludeError, ConfigParseResult};
 pub use crate::gestures::Gestures;
 pub use crate::input::{Input, ModKey, ScrollMethod, TrackLayout, WarpMouseToFocusMode, Xkb};
-pub use crate::label::{Label, LabelSide, Labels, LabelsPart};
+pub use crate::label::{Label, LabelSide, Labels, LabelsPart, VerticalText};
 pub use crate::layer_rule::LayerRule;
 pub use crate::layout::*;
 pub use crate::misc::*;
@@ -891,6 +891,7 @@ mod tests {
                     text-height 18
                     font "monospace 10"
                     inactive-dim 0.5
+                    vertical-text "rotated"
                 }
             }
 
@@ -1502,6 +1503,7 @@ mod tests {
                     font: "monospace 10",
                     inactive_dim: 0.5,
                     inactive_desaturate: 0.4,
+                    vertical_text: Rotated,
                 },
                 preset_column_widths: [
                     Proportion(

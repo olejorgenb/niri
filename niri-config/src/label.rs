@@ -81,6 +81,18 @@ pub struct Labels {
     pub inactive_dim: f64,
     /// How much to desaturate labels of inactive windows, from 0 to 1.
     pub inactive_desaturate: f64,
+    /// How to draw text on left and right labels.
+    pub vertical_text: VerticalText,
+}
+
+/// How to draw text along a vertical (left or right) edge.
+#[derive(knuffel::DecodeScalar, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum VerticalText {
+    /// One upright grapheme per row, top to bottom.
+    #[default]
+    Stacked,
+    /// The text turned sideways, with the tops of the letters facing out of the window.
+    Rotated,
 }
 
 impl Default for Labels {
@@ -91,6 +103,7 @@ impl Default for Labels {
             font: String::from("sans 11"),
             inactive_dim: 0.25,
             inactive_desaturate: 0.4,
+            vertical_text: VerticalText::default(),
         }
     }
 }
@@ -105,7 +118,7 @@ impl MergeWith<LabelsPart> for Labels {
             inactive_desaturate,
         );
 
-        merge_clone!((self, part), font);
+        merge_clone!((self, part), font, vertical_text);
     }
 }
 
@@ -121,4 +134,6 @@ pub struct LabelsPart {
     pub inactive_dim: Option<FloatOrInt<0, 1>>,
     #[knuffel(child, unwrap(argument))]
     pub inactive_desaturate: Option<FloatOrInt<0, 1>>,
+    #[knuffel(child, unwrap(argument))]
+    pub vertical_text: Option<VerticalText>,
 }

@@ -7,7 +7,9 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use anyhow::Result;
-use niri_config::{Color, CornerRadius, GradientInterpolation, Label, LabelSide, Labels};
+use niri_config::{
+    Color, CornerRadius, GradientInterpolation, Label, LabelSide, Labels, VerticalText,
+};
 use pango::FontDescription;
 use pangocairo::cairo::{Context, Format, ImageSurface};
 use smithay::backend::allocator::Fourcc;
@@ -25,7 +27,7 @@ use crate::render_helpers::texture::{TextureBuffer, TextureRenderElement};
 use crate::render_helpers::RenderCtx;
 use crate::utils::{round_logical_in_physical, round_logical_in_physical_max1};
 
-/// Horizontal space on each side of a label's text.
+/// Space before and after a label's text, along the strip.
 const TEXT_PADDING: f64 = 6.;
 
 /// Length of a color-only label, in multiples of the color-only strip thickness.
@@ -147,7 +149,7 @@ pub struct StripsParams<'a> {
 /// Render state of a tile's label strips.
 ///
 /// Segment elements persist between frames, so that unchanged strips cause no damage. Text is
-/// rendered once per label into a texture at its natural width, and cropped to its segment.
+/// rendered once per label into a texture at its natural length, and cropped to its segment.
 #[derive(Debug, Default)]
 pub struct LabelStrips {
     segments: RefCell<Vec<Segment>>,
@@ -160,11 +162,40 @@ struct Segment {
     border: BorderRenderElement,
 }
 
+/// How text runs along a strip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TextOrientation {
+    Horizontal,
+    /// Upright graphemes, one per row.
+    Stacked,
+    /// Turned counterclockwise: reads bottom to top, letter tops facing left.
+    RotatedLeft,
+    /// Turned clockwise: reads top to bottom, letter tops facing right.
+    RotatedRight,
+}
+
+impl TextOrientation {
+    fn new(side: LabelSide, vertical_text: VerticalText) -> Self {
+        match (side, vertical_text) {
+            (LabelSide::Top | LabelSide::Bottom, _) => Self::Horizontal,
+            (_, VerticalText::Stacked) => Self::Stacked,
+            (LabelSide::Left, VerticalText::Rotated) => Self::RotatedLeft,
+            (LabelSide::Right, VerticalText::Rotated) => Self::RotatedRight,
+        }
+    }
+
+    fn is_vertical(self) -> bool {
+        self != Self::Horizontal
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 struct TextKey {
     text: String,
     font: String,
-    height: f64,
+    /// Strip thickness: the texture's height, or its width for vertical text.
+    thickness: f64,
+    orientation: TextOrientation,
     scale: f64,
     dark_text: bool,
 }
@@ -177,16 +208,16 @@ struct CachedText {
 }
 
 /// One label's share of a strip, relative to the tile.
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 struct SegmentLayout {
+    /// The visible part, where the text goes.
+    strip: Rectangle<f64, Logical>,
+    /// Area of the element: the strip, extended under the window by the window's corner radius.
     rect: Rectangle<f64, Logical>,
-    /// Offset of the visible strip within `rect`, which extends under the window.
-    strip_y: f64,
-    radius: CornerRadius,
 }
 
 impl LabelStrips {
-    /// Renders the top and bottom strips at `location`, the tile's top-left corner.
+    /// Renders the strips at `location`, the tile's top-left corner.
     pub fn render<R: NiriRenderer>(
         &self,
         mut ctx: RenderCtx<R>,
@@ -197,6 +228,9 @@ impl LabelStrips {
         let StripsParams {
             config,
             labels,
+            tile_size,
+            border_width,
+            window_radius,
             scale,
             ..
         } = *params;
@@ -208,19 +242,29 @@ impl LabelStrips {
             text.used = false;
         }
 
+        // Rounded segments are clipped to the area inside the border, with the window's corner
+        // radius, so that they meet the border's inner corners exactly.
+        let inner = inner_rect(tile_size, border_width);
+
         let strips = strip_insets(config, labels, scale);
         let mut segment_idx = 0;
-        for (side, thickness) in [
-            (LabelSide::Top, strips.top),
-            (LabelSide::Bottom, strips.bottom),
+        // Elements pushed first draw on top. Vertical strips go on top of the horizontal strips'
+        // extension under the window, which would otherwise show next to the window.
+        for side in [
+            LabelSide::Left,
+            LabelSide::Right,
+            LabelSide::Top,
+            LabelSide::Bottom,
         ] {
-            if thickness == 0. {
+            if side_thickness(strips, side) == 0. {
                 continue;
             }
 
+            let thickness = side_thickness(strips, side);
+            let orientation = TextOrientation::new(side, config.vertical_text);
             let on_side: Vec<_> = labels.iter().filter(|l| l.side == side).collect();
 
-            // Resolve colors and text textures first: text labels need their measured width.
+            // Resolve colors and text textures first: text labels need their measured length.
             let mut items = Vec::with_capacity(on_side.len());
             for label in on_side {
                 let color = transform_color(config, label.color, params.is_active);
@@ -228,7 +272,8 @@ impl LabelStrips {
                     let key = TextKey {
                         text: label.text.clone().unwrap_or_default(),
                         font: config.font.clone(),
-                        height: thickness,
+                        thickness,
+                        orientation,
                         scale,
                         dark_text: wants_dark_text(color),
                     };
@@ -242,12 +287,13 @@ impl LabelStrips {
             let mins: Vec<f64> = items
                 .iter()
                 .map(|(_, texture)| match texture {
+                    Some(texture) if orientation.is_vertical() => texture.logical_size().h,
                     Some(texture) => texture.logical_size().w,
                     None => config.color_only_height * COLOR_ONLY_LENGTH_FACTOR,
                 })
                 .collect();
 
-            let layouts = layout_segments(params, side, thickness, &mins);
+            let layouts = layout_segments(params, strips, side, &mins);
             for (layout, (color, texture)) in layouts.into_iter().zip(items) {
                 if segments.len() <= segment_idx {
                     segments.push(Segment {
@@ -260,36 +306,38 @@ impl LabelStrips {
 
                 // Text goes on top of its segment, so push it first.
                 if let Some(texture) = texture {
-                    push_text(texture, location, &layout, scale, push);
+                    push_text(texture, location, &layout, orientation, scale, push);
                 }
 
                 let rect = layout.rect;
-                let elem = if layout.radius != CornerRadius::default() && has_border_shader {
-                    segment.border.update(
-                        rect.size,
-                        Rectangle::from_size(rect.size),
-                        GradientInterpolation::default(),
-                        color,
-                        color,
-                        0.,
-                        Rectangle::from_size(rect.size),
-                        0.,
-                        layout.radius,
-                        scale as f32,
-                        1.,
-                    );
-                    LabelRenderElement::from(
-                        segment.border.clone().with_location(location + rect.loc),
-                    )
-                } else {
-                    segment.buffer.update(rect.size, color);
-                    LabelRenderElement::from(SolidColorRenderElement::from_buffer(
-                        &segment.buffer,
-                        location + rect.loc,
-                        1.,
-                        Kind::Unspecified,
-                    ))
-                };
+                let elem =
+                    if has_border_shader && touches_rounded_corner(rect, inner, window_radius) {
+                        let geometry = Rectangle::new(inner.loc - rect.loc, inner.size);
+                        segment.border.update(
+                            rect.size,
+                            geometry,
+                            GradientInterpolation::default(),
+                            color,
+                            color,
+                            0.,
+                            geometry,
+                            0.,
+                            window_radius,
+                            scale as f32,
+                            1.,
+                        );
+                        LabelRenderElement::from(
+                            segment.border.clone().with_location(location + rect.loc),
+                        )
+                    } else {
+                        segment.buffer.update(rect.size, color);
+                        LabelRenderElement::from(SolidColorRenderElement::from_buffer(
+                            &segment.buffer,
+                            location + rect.loc,
+                            1.,
+                            Kind::Unspecified,
+                        ))
+                    };
                 push(elem);
             }
         }
@@ -299,23 +347,91 @@ impl LabelStrips {
     }
 }
 
+fn side_thickness(strips: Insets, side: LabelSide) -> f64 {
+    match side {
+        LabelSide::Top => strips.top,
+        LabelSide::Bottom => strips.bottom,
+        LabelSide::Left => strips.left,
+        LabelSide::Right => strips.right,
+    }
+}
+
+/// The area inside the border, relative to the tile.
+fn inner_rect(tile_size: Size<f64, Logical>, border_width: f64) -> Rectangle<f64, Logical> {
+    Rectangle::new(
+        Point::from((border_width, border_width)),
+        Size::from((
+            (tile_size.w - border_width * 2.).max(0.),
+            (tile_size.h - border_width * 2.).max(0.),
+        )),
+    )
+}
+
+/// Whether `rect` reaches into a rounded corner of `inner`.
+fn touches_rounded_corner(
+    rect: Rectangle<f64, Logical>,
+    inner: Rectangle<f64, Logical>,
+    radius: CornerRadius,
+) -> bool {
+    let (x0, y0) = (inner.loc.x, inner.loc.y);
+    let (x1, y1) = (x0 + inner.size.w, y0 + inner.size.h);
+    let corner = |r: f32, x: f64, y: f64| {
+        let r = f64::from(r);
+        r > 0. && rect.overlaps(Rectangle::new(Point::from((x, y)), Size::from((r, r))))
+    };
+    corner(radius.top_left, x0, y0)
+        || corner(radius.top_right, x1 - f64::from(radius.top_right), y0)
+        || corner(
+            radius.bottom_right,
+            x1 - f64::from(radius.bottom_right),
+            y1 - f64::from(radius.bottom_right),
+        )
+        || corner(radius.bottom_left, x0, y1 - f64::from(radius.bottom_left))
+}
+
 /// Splits a strip into one segment per label: each label gets its minimum length, and the rest
 /// is shared out equally. If even the minimums don't fit, they shrink proportionally.
+///
+/// Top and bottom strips span the full width inside the border; left and right strips fit
+/// between them.
 fn layout_segments(
     params: &StripsParams,
+    strips: Insets,
     side: LabelSide,
-    thickness: f64,
     mins: &[f64],
 ) -> Vec<SegmentLayout> {
     let StripsParams {
         tile_size,
         border_width,
-        window_radius,
+        window_radius: r,
         scale,
         ..
     } = *params;
 
-    let length = (tile_size.w - border_width * 2.).max(0.);
+    let inner = inner_rect(tile_size, border_width);
+    let (x0, y0) = (inner.loc.x, inner.loc.y);
+    let (x1, y1) = (x0 + inner.size.w, y0 + inner.size.h);
+    let between_y = (y0 + strips.top, (y1 - strips.bottom).max(y0 + strips.top));
+
+    // The strip as a whole, as (start, end) along its length and (start, end) across it.
+    let (along, across) = match side {
+        LabelSide::Top => ((x0, x1), (y0, y0 + strips.top)),
+        LabelSide::Bottom => ((x0, x1), (y1 - strips.bottom, y1)),
+        LabelSide::Left => (between_y, (x0, x0 + strips.left)),
+        LabelSide::Right => (between_y, (x1 - strips.right, x1)),
+    };
+
+    // Extend each strip under the window by the window's corner radius, so that rounded window
+    // corners show the label color rather than a gap.
+    let extend = |a: f32, b: f32| round_logical_in_physical(scale, f64::from(a.max(b)));
+    let extend = match side {
+        LabelSide::Top => extend(r.top_left, r.top_right),
+        LabelSide::Bottom => extend(r.bottom_left, r.bottom_right),
+        LabelSide::Left => extend(r.top_left, r.bottom_left),
+        LabelSide::Right => extend(r.top_right, r.bottom_right),
+    };
+
+    let length = (along.1 - along.0).max(0.);
     let total_min: f64 = mins.iter().sum();
     let lengths: Vec<f64> = if total_min <= length {
         let extra = (length - total_min) / mins.len() as f64;
@@ -324,76 +440,44 @@ fn layout_segments(
         mins.iter().map(|min| min * length / total_min).collect()
     };
 
-    // Extend each strip under the window by the window's corner radius, so that rounded window
-    // corners show the label color rather than a gap.
-    let (y, height, strip_y, radius_left, radius_right) = match side {
-        LabelSide::Top => {
-            let extend = f64::from(window_radius.top_left.max(window_radius.top_right));
-            let extend = round_logical_in_physical(scale, extend);
-            (
-                border_width,
-                thickness + extend,
-                0.,
-                window_radius.top_left,
-                window_radius.top_right,
-            )
-        }
-        LabelSide::Bottom => {
-            let extend = f64::from(window_radius.bottom_left.max(window_radius.bottom_right));
-            let extend = round_logical_in_physical(scale, extend);
-            (
-                tile_size.h - border_width - thickness - extend,
-                thickness + extend,
-                extend,
-                window_radius.bottom_left,
-                window_radius.bottom_right,
-            )
-        }
-        LabelSide::Left | LabelSide::Right => unreachable!(),
-    };
-
     let count = lengths.len();
-    let mut start = border_width;
-    let mut acc = border_width;
+    let mut start = along.0;
+    let mut acc = along.0;
     let mut rv = Vec::with_capacity(count);
     for (idx, len) in lengths.into_iter().enumerate() {
         acc += len;
         // Round the boundaries rather than the lengths, so that segments meet without gaps.
         let end = if idx + 1 == count {
-            tile_size.w - border_width
+            along.1
         } else {
             round_logical_in_physical(scale, acc)
         };
+        let len = (end - start).max(0.);
+        let thickness = across.1 - across.0;
 
-        let mut radius = CornerRadius::default();
-        match side {
-            LabelSide::Top => {
-                if idx == 0 {
-                    radius.top_left = radius_left;
+        let (strip, rect) = match side {
+            LabelSide::Top | LabelSide::Bottom => {
+                let strip =
+                    Rectangle::new(Point::from((start, across.0)), Size::from((len, thickness)));
+                let mut rect = strip;
+                rect.size.h += extend;
+                if side == LabelSide::Bottom {
+                    rect.loc.y -= extend;
                 }
-                if idx + 1 == count {
-                    radius.top_right = radius_right;
-                }
+                (strip, rect)
             }
-            LabelSide::Bottom => {
-                if idx == 0 {
-                    radius.bottom_left = radius_left;
+            LabelSide::Left | LabelSide::Right => {
+                let strip =
+                    Rectangle::new(Point::from((across.0, start)), Size::from((thickness, len)));
+                let mut rect = strip;
+                rect.size.w += extend;
+                if side == LabelSide::Right {
+                    rect.loc.x -= extend;
                 }
-                if idx + 1 == count {
-                    radius.bottom_right = radius_right;
-                }
+                (strip, rect)
             }
-            LabelSide::Left | LabelSide::Right => unreachable!(),
-        }
-
-        rv.push(SegmentLayout {
-            rect: Rectangle::new(
-                Point::from((start, y)),
-                Size::from(((end - start).max(0.), height)),
-            ),
-            strip_y,
-            radius,
-        });
+        };
+        rv.push(SegmentLayout { strip, rect });
         start = end;
     }
     rv
@@ -403,25 +487,55 @@ fn push_text(
     texture: TextureBuffer<GlesTexture>,
     location: Point<f64, Logical>,
     layout: &SegmentLayout,
+    orientation: TextOrientation,
     scale: f64,
     push: &mut dyn FnMut(LabelRenderElement),
 ) {
-    let rect = layout.rect;
+    let strip = layout.strip;
     let size = texture.logical_size();
-
-    // Center the text in its segment, or crop it from the right if it doesn't fit.
-    let (x, src) = if size.w <= rect.size.w {
-        let x = round_logical_in_physical(scale, (rect.size.w - size.w) / 2.);
-        (x, None)
+    let vertical = orientation.is_vertical();
+    let (text_len, strip_len) = if vertical {
+        (size.h, strip.size.h)
     } else {
-        let src = Rectangle::from_size(Size::from((rect.size.w, size.h)));
+        (size.w, strip.size.w)
+    };
+
+    // Center the text in its segment, or crop it at the end of the reading direction if it
+    // doesn't fit.
+    let (offset, src) = if text_len <= strip_len {
+        (
+            round_logical_in_physical(scale, (strip_len - text_len) / 2.),
+            None,
+        )
+    } else {
+        // Rotated-left text starts at the bottom of its texture.
+        let src_start = if orientation == TextOrientation::RotatedLeft {
+            text_len - strip_len
+        } else {
+            0.
+        };
+        let src = if vertical {
+            Rectangle::new(
+                Point::from((0., src_start)),
+                Size::from((size.w, strip_len)),
+            )
+        } else {
+            Rectangle::new(
+                Point::from((src_start, 0.)),
+                Size::from((strip_len, size.h)),
+            )
+        };
         (0., Some(src))
     };
 
-    let loc = location + rect.loc + Point::from((x, layout.strip_y));
+    let offset = if vertical {
+        Point::from((0., offset))
+    } else {
+        Point::from((offset, 0.))
+    };
     let elem = TextureRenderElement::from_texture_buffer(
         texture,
-        loc,
+        location + strip.loc + offset,
         1.,
         src,
         src.map(|src| src.size),
@@ -451,54 +565,108 @@ fn cached_text(
     Some(texture)
 }
 
-/// Renders text into a transparent texture `key.height` tall, at its natural width plus padding.
+/// Renders text into a transparent texture `key.thickness` across, at its natural length plus
+/// padding.
 fn render_text(renderer: &mut GlesRenderer, key: &TextKey) -> Result<TextureBuffer<GlesTexture>> {
-    let text: String = visible_graphemes(&key.text).take(1000).collect();
     let mut font = FontDescription::from_string(&key.font);
-    let scale = key.scale;
-
-    // Measure.
-    let surface = ImageSurface::create(Format::ARgb32, 0, 0)?;
-    let cr = Context::new(&surface)?;
-    cr.scale(scale, scale);
-    let layout = pangocairo::functions::create_layout(&cr);
     if font.size() == 0 {
-        font.set_absolute_size(key.height * 0.6 * f64::from(pango::SCALE));
+        font.set_absolute_size(key.thickness * 0.6 * f64::from(pango::SCALE));
     }
-    layout.set_font_description(Some(&font));
-    layout.set_single_paragraph_mode(true);
-    layout.set_text(&text);
-    let (text_w, text_h) = layout.pixel_size();
-    drop(layout);
-    drop(cr);
+    let scale = key.scale;
+    let thickness = key.thickness;
+    let to_px = |x: f64| (x * scale).round().clamp(1., 16383.) as i32;
 
-    let width = f64::from(text_w) + TEXT_PADDING * 2.;
-    let width_px = (width * scale).ceil().clamp(1., 16383.) as i32;
-    let height_px = (key.height * scale).round().clamp(1., 16383.) as i32;
+    let new_layout = |cr: &Context| {
+        let layout = pangocairo::functions::create_layout(cr);
+        layout.set_font_description(Some(&font));
+        layout.set_single_paragraph_mode(true);
+        layout
+    };
+    let set_color = |cr: &Context| {
+        if key.dark_text {
+            cr.set_source_rgb(0., 0., 0.);
+        } else {
+            cr.set_source_rgb(1., 1., 1.);
+        }
+    };
 
-    let surface = ImageSurface::create(Format::ARgb32, width_px, height_px)?;
-    let cr = Context::new(&surface)?;
-    cr.scale(scale, scale);
-    let layout = pangocairo::functions::create_layout(&cr);
-    layout.set_font_description(Some(&font));
-    layout.set_single_paragraph_mode(true);
-    layout.set_text(&text);
-    if key.dark_text {
-        cr.set_source_rgb(0., 0., 0.);
-    } else {
-        cr.set_source_rgb(1., 1., 1.);
-    }
-    cr.move_to(TEXT_PADDING, (key.height - f64::from(text_h)) / 2.);
-    pangocairo::functions::show_layout(&cr, &layout);
-    drop(layout);
-    drop(cr);
+    // Measure, with the same scale as the final surface.
+    let measure_surface = ImageSurface::create(Format::ARgb32, 0, 0)?;
+    let measure_cr = Context::new(&measure_surface)?;
+    measure_cr.scale(scale, scale);
+    let measure = new_layout(&measure_cr);
 
+    let surface = match key.orientation {
+        TextOrientation::Horizontal
+        | TextOrientation::RotatedLeft
+        | TextOrientation::RotatedRight => {
+            let text: String = visible_graphemes(&key.text).take(1000).collect();
+            measure.set_text(&text);
+            let (text_w, text_h) = measure.pixel_size();
+            let length = f64::from(text_w) + TEXT_PADDING * 2.;
+            // Round up so that the text isn't cut off.
+            let length_px = (length * scale).ceil().clamp(1., 16383.) as i32;
+
+            let (w_px, h_px) = if key.orientation == TextOrientation::Horizontal {
+                (length_px, to_px(thickness))
+            } else {
+                (to_px(thickness), length_px)
+            };
+            let surface = ImageSurface::create(Format::ARgb32, w_px, h_px)?;
+            let cr = Context::new(&surface)?;
+            cr.scale(scale, scale);
+            match key.orientation {
+                TextOrientation::RotatedLeft => {
+                    cr.translate(0., f64::from(h_px) / scale);
+                    cr.rotate(-std::f64::consts::FRAC_PI_2);
+                }
+                TextOrientation::RotatedRight => {
+                    cr.translate(f64::from(w_px) / scale, 0.);
+                    cr.rotate(std::f64::consts::FRAC_PI_2);
+                }
+                _ => (),
+            }
+            let layout = new_layout(&cr);
+            layout.set_text(&text);
+            set_color(&cr);
+            cr.move_to(TEXT_PADDING, (thickness - f64::from(text_h)) / 2.);
+            pangocairo::functions::show_layout(&cr, &layout);
+            surface
+        }
+        TextOrientation::Stacked => {
+            let rows: Vec<&str> = visible_graphemes(&key.text).take(500).collect();
+            // A uniform row pitch: the height of a line of the whole text.
+            measure.set_text(&rows.concat());
+            let pitch = f64::from(measure.pixel_size().1);
+            let length = pitch * rows.len() as f64 + TEXT_PADDING * 2.;
+
+            let surface = ImageSurface::create(Format::ARgb32, to_px(thickness), to_px(length))?;
+            let cr = Context::new(&surface)?;
+            cr.scale(scale, scale);
+            let layout = new_layout(&cr);
+            set_color(&cr);
+            for (idx, row) in rows.into_iter().enumerate() {
+                layout.set_text(row);
+                let (w, _) = layout.pixel_size();
+                cr.move_to(
+                    (thickness - f64::from(w)) / 2.,
+                    TEXT_PADDING + idx as f64 * pitch,
+                );
+                pangocairo::functions::show_layout(&cr, &layout);
+            }
+            surface
+        }
+    };
+    drop(measure);
+    drop(measure_cr);
+
+    let (w_px, h_px) = (surface.width(), surface.height());
     let data = surface.take_data()?;
     Ok(TextureBuffer::from_memory(
         renderer,
         &data,
         Fourcc::Argb8888,
-        (width_px, height_px),
+        (w_px, h_px),
         false,
         scale,
         Transform::Normal,
@@ -528,4 +696,172 @@ fn luminance([r, g, b]: [f32; 3]) -> f32 {
 fn wants_dark_text(color: Color) -> bool {
     let [r, g, b, _] = color.to_array_unpremul();
     luminance([r, g, b]) > 0.5
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn label(key: &str, side: LabelSide, text: Option<&str>) -> Label {
+        Label {
+            key: key.to_owned(),
+            side,
+            color: Color::from_rgba8_unpremul(255, 0, 0, 255),
+            text: text.map(str::to_owned),
+            priority: 0,
+        }
+    }
+
+    fn rect(x: f64, y: f64, w: f64, h: f64) -> Rectangle<f64, Logical> {
+        Rectangle::new(Point::from((x, y)), Size::from((w, h)))
+    }
+
+    #[test]
+    fn vertical_strips_fit_between_horizontal_ones() {
+        let config = Labels::default();
+        let labels = [
+            label("a", LabelSide::Top, Some("top")),
+            label("b", LabelSide::Bottom, None),
+            label("c", LabelSide::Left, None),
+            label("d", LabelSide::Right, Some("right")),
+        ];
+        let params = StripsParams {
+            config: &config,
+            labels: &labels,
+            tile_size: Size::from((200., 300.)),
+            border_width: 4.,
+            window_radius: CornerRadius {
+                top_left: 10.,
+                top_right: 0.,
+                bottom_right: 0.,
+                bottom_left: 6.,
+            },
+            is_active: true,
+            scale: 1.,
+        };
+        let strips = strip_insets(&config, &labels, 1.);
+        assert_eq!(
+            strips,
+            Insets {
+                top: 20.,
+                right: 20.,
+                bottom: 4.,
+                left: 4.
+            }
+        );
+
+        // Horizontal strips span the inner width and extend under the window.
+        assert_eq!(
+            layout_segments(&params, strips, LabelSide::Top, &[10.]),
+            [SegmentLayout {
+                strip: rect(4., 4., 192., 20.),
+                rect: rect(4., 4., 192., 30.),
+            }]
+        );
+        assert_eq!(
+            layout_segments(&params, strips, LabelSide::Bottom, &[10.]),
+            [SegmentLayout {
+                strip: rect(4., 292., 192., 4.),
+                rect: rect(4., 286., 192., 10.),
+            }]
+        );
+        // Vertical strips fit between them, extended by the larger radius on their side.
+        assert_eq!(
+            layout_segments(&params, strips, LabelSide::Left, &[10.]),
+            [SegmentLayout {
+                strip: rect(4., 24., 4., 268.),
+                rect: rect(4., 24., 14., 268.),
+            }]
+        );
+        // No rounded corners on the right: no extension.
+        assert_eq!(
+            layout_segments(&params, strips, LabelSide::Right, &[10.]),
+            [SegmentLayout {
+                strip: rect(176., 24., 20., 268.),
+                rect: rect(176., 24., 20., 268.),
+            }]
+        );
+    }
+
+    #[test]
+    fn segments_meet_without_gaps() {
+        let config = Labels::default();
+        let labels = [];
+        let scale = 1.25;
+        let params = StripsParams {
+            config: &config,
+            labels: &labels,
+            tile_size: Size::from((203.2, 301.6)),
+            border_width: 3.2,
+            window_radius: CornerRadius::default(),
+            is_active: true,
+            scale,
+        };
+        let strips = Insets {
+            top: 20.,
+            right: 0.,
+            bottom: 0.,
+            left: 4.,
+        };
+        for side in [LabelSide::Top, LabelSide::Left] {
+            let segments = layout_segments(&params, strips, side, &[10., 33.3, 5.]);
+            assert_eq!(segments.len(), 3);
+            for pair in segments.windows(2) {
+                let (a, b) = (pair[0].strip, pair[1].strip);
+                if side == LabelSide::Top {
+                    assert_eq!(a.loc.x + a.size.w, b.loc.x);
+                } else {
+                    assert_eq!(a.loc.y + a.size.h, b.loc.y);
+                }
+                // Boundaries fall on physical pixels.
+                let px = b.loc.to_physical(scale);
+                assert_eq!((px.x.round(), px.y.round()), (px.x, px.y));
+            }
+            let last = segments.last().unwrap().strip;
+            let (end, expected) = if side == LabelSide::Top {
+                (last.loc.x + last.size.w, 203.2 - 3.2)
+            } else {
+                (last.loc.y + last.size.h, 301.6 - 3.2)
+            };
+            assert!((end - expected).abs() < 1e-9, "{end} != {expected}");
+        }
+    }
+
+    #[test]
+    fn rounded_corner_detection() {
+        let inner = rect(4., 4., 192., 292.);
+        let radius = CornerRadius {
+            top_left: 10.,
+            top_right: 0.,
+            bottom_right: 8.,
+            bottom_left: 0.,
+        };
+        assert!(touches_rounded_corner(
+            rect(4., 4., 50., 20.),
+            inner,
+            radius
+        ));
+        // Square corner.
+        assert!(!touches_rounded_corner(
+            rect(150., 4., 46., 20.),
+            inner,
+            radius
+        ));
+        // Middle of an edge.
+        assert!(!touches_rounded_corner(
+            rect(50., 4., 50., 20.),
+            inner,
+            radius
+        ));
+        assert!(touches_rounded_corner(
+            rect(150., 280., 46., 16.),
+            inner,
+            radius
+        ));
+        assert!(!touches_rounded_corner(
+            rect(4., 4., 50., 20.),
+            inner,
+            CornerRadius::default()
+        ));
+    }
 }
