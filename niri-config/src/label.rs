@@ -38,12 +38,19 @@ impl From<LabelSide> for niri_ipc::LabelSide {
 ///
 /// This is the runtime type used throughout the compositor; [`niri_ipc::Label`] is only the wire
 /// format.
-#[derive(Debug, Clone, PartialEq)]
+///
+/// In window rules: `label "key" { side "top"; color "red"; text "PROD"; priority 0; }`.
+#[derive(knuffel::Decode, Debug, Clone, PartialEq)]
 pub struct Label {
+    #[knuffel(argument)]
     pub key: String,
+    #[knuffel(child, unwrap(argument), default)]
     pub side: LabelSide,
+    #[knuffel(child)]
     pub color: Color,
+    #[knuffel(child, unwrap(argument))]
     pub text: Option<String>,
+    #[knuffel(child, unwrap(argument), default)]
     pub priority: i32,
 }
 

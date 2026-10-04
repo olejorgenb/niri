@@ -348,7 +348,7 @@ impl<W: LayoutElement> FloatingSpace<W> {
         label::normal_insets(
             &self.options.layout.labels,
             label::border_width(&border_config, self.scale),
-            &[],
+            &rules.labels,
             self.scale,
         )
     }

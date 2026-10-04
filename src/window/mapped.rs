@@ -328,6 +328,7 @@ impl Mapped {
 
         rv.is_maximized = rv.sizing_mode().is_maximized();
         rv.is_pending_maximized = rv.pending_sizing_mode().is_maximized();
+        rv.recompute_labels();
 
         rv
     }
@@ -352,6 +353,8 @@ impl Mapped {
         }
 
         self.rules = new_rules;
+        // The rules changed, so the caller relayouts regardless of whether the labels did.
+        self.recompute_labels();
         true
     }
 
@@ -648,8 +651,7 @@ impl Mapped {
     }
 
     fn recompute_labels(&mut self) -> bool {
-        // Window rules don't have labels yet.
-        let labels = label::effective_labels(&[], &self.ipc_labels);
+        let labels = label::effective_labels(&self.rules.labels, &self.ipc_labels);
         if labels == self.labels {
             return false;
         }

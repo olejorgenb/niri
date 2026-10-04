@@ -978,6 +978,14 @@ mod tests {
                 tab-indicator {
                     active-color "#f00"
                 }
+
+                label "env" {
+                    side "left"
+                    color "#c03030"
+                    text "PROD"
+                    priority -1
+                }
+                label "project" { color "blue"; }
             }
 
             layer-rule {
@@ -1971,6 +1979,34 @@ mod tests {
                             saturation: None,
                         },
                     },
+                    labels: [
+                        Label {
+                            key: "env",
+                            side: Left,
+                            color: Color {
+                                r: 0.7529412,
+                                g: 0.1882353,
+                                b: 0.1882353,
+                                a: 1.0,
+                            },
+                            text: Some(
+                                "PROD",
+                            ),
+                            priority: -1,
+                        },
+                        Label {
+                            key: "project",
+                            side: Top,
+                            color: Color {
+                                r: 0.0,
+                                g: 0.0,
+                                b: 1.0,
+                                a: 1.0,
+                            },
+                            text: None,
+                            priority: 0,
+                        },
+                    ],
                 },
             ],
             layer_rules: [

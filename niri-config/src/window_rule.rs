@@ -4,6 +4,7 @@ use crate::appearance::{
     BackgroundEffect, BackgroundEffectRule, BlockOutFrom, BorderRule, CornerRadius, ShadowRule,
     TabIndicatorRule,
 };
+use crate::label::Label;
 use crate::layout::DefaultPresetSize;
 use crate::utils::{MergeWith, RegexEq};
 use crate::FloatOrInt;
@@ -81,6 +82,8 @@ pub struct WindowRule {
     pub background_effect: BackgroundEffectRule,
     #[knuffel(child, default)]
     pub popups: PopupsRule,
+    #[knuffel(children(name = "label"))]
+    pub labels: Vec<Label>,
 }
 
 /// Preferred position when moving a window into an adjacent column.
