@@ -73,6 +73,215 @@ pub struct Label {
   cached slice), default empty so test elements need nothing.
 - `Column` stores `labels: BTreeMap<String, Label>` (IPC only in v1).
 
+## Geometry design
+
+Worked out by reading every consumer of tile and window dimensions at
+`fc2db966`. The aim: labels enter the layout through a small number of
+choke points, so most size code stays untouched.
+
+### Two families of inset consumers
+
+1. **Live tiles**: everything that goes through `Tile`. The border inset
+   appears only inside `tile.rs`: `tile_size()`,
+   `tile_expected_or_current_size()`, `request_tile_size()`, the four
+   `tile_*_for_window_*`/`window_*_for_tile_*` helpers,
+   `min/max_size_nonfullscreen()`, and the two `tile_size_from` computations in
+   `Tile::update_window()`. All ~20 callers in `scrolling.rs` and
+   `floating.rs` use the helpers and never assume the inset is symmetric:
+   widths use one helper and heights another.
+2. **Config + rules, without a tile**: places that rebuild the border from
+   `options.layout.border.merged_with(&rules.border)` and subtract
+   `width * 2`:
+   - `ScrollingSpace::new_window_toplevel_bounds()`, `new_window_size()`
+     (first configure, before mapping);
+   - `FloatingSpace::new_window_toplevel_bounds()`, `new_window_size()`;
+   - `Workspace::resolve_scrolling_width()` (fixed width of a new column from
+     the window size);
+   - `ScrollingSpace::refresh()` and `FloatingSpace::refresh()`:
+     `compute_toplevel_bounds()` for **mapped** windows. A tile exists here, but
+     the code still uses config.
+
+   Before mapping, only **rule** labels can exist: IPC needs a window id. So
+   these sites need "insets from options + rules", and the `refresh()` ones can
+   use the tile's insets instead.
+
+### One function, two entry points
+
+```rust
+// src/layout/label.rs (new)
+pub struct Insets { pub top: f64, pub right: f64, pub bottom: f64, pub left: f64 }
+impl Insets {
+    fn horizontal(&self) -> f64;   // left + right
+    fn vertical(&self) -> f64;     // top + bottom
+}
+
+/// Border on all sides plus one label strip per edge that has labels.
+/// Thicknesses rounded to physical pixels (`round_logical_in_physical_max1`).
+pub fn normal_insets(options: &Options, border: &niri_config::Border,
+                     labels: &[ResolvedLabel], scale: f64) -> Insets;
+```
+
+- **Normal vs. effective**, mirroring `border.width()` vs.
+  `effective_border_width()`:
+  - `Tile::normal_insets()`: insets as if in `SizingMode::Normal`. This is used
+    where code says "can't use `effective_border_width()` because we might be
+    fullscreen": `request_tile_size()`, `min/max_size_nonfullscreen()`, the
+    four conversion helpers, and the `prev_sizing_mode.is_normal()` branches
+    in `update_window()`.
+  - `Tile::effective_insets()`: zero unless the sizing mode is normal. Used by
+    `tile_size()` and `tile_expected_or_current_size()`.
+- **Cached in `Tile`**, recomputed in `update_config()` and `update_window()`
+  (the two places the border config is already re-derived).
+  `Tile::verify_invariants()` asserts that the cache equals a fresh
+  computation. Labels on `Mapped` only change through paths that end in
+  `Layout::update_window()`, so the cache can't go stale.
+- **Pre-map sites** call `normal_insets(options, &border, &rules.labels, scale)`
+  and replace `border.width * 2.` with `horizontal()`/`vertical()`. These sites
+  currently use the **unrounded** config border width while tiles round it.
+  Labels should follow the tile (rounded), so this is a small, deliberate fix.
+- The `refresh()` bound sites use `tile.normal_insets()`.
+
+### Window position inside the tile
+
+`window_loc()` currently centres: `(tile - window) / 2`. With asymmetric
+insets, use
+
+```
+loc = (animated_tile - animated_window) / 2
+    + ((left - right) / 2, (top - bottom) / 2) * (1 - expanded_progress)
+```
+
+- Steady normal state: tile = window + insets, so loc = (left, top).
+- Fullscreen/maximized: insets are zero, giving pure centring (unchanged).
+- During the (un)fullscreen animation, the asymmetry term fades with
+  `expanded_progress`, as the border does visually.
+- Rounded to physical pixels as before.
+
+Every other consumer of the window's place in the tile goes through
+`window_loc()`/`buf_loc()`, so no other changes are needed: pointer input
+(`HitType::Input { win_pos }`), popup placement (`render_popups`), the three
+`popup_target_rect()`s, interactive-move grab offset (`layout/mod.rs`, grep
+`pointer_offset_within_window`), and IPC `window_offset_in_tile`.
+
+### Decorations that come for free
+
+- **Border**: `update_render_elements()` already derives the border's inner
+  size from the tile size (`animated_tile_size - 2 * border`), not from the
+  window. With labels inside the border, the border wraps window and labels
+  with no change.
+- **Focus ring, shadow, fullscreen backdrop, open animation, close snapshot,
+  tab indicator (`TabInfo`)** all use `animated_tile_size()`. Labels are
+  included.
+- **Hit testing**: `is_in_activation_region()` is the tile rectangle, so label
+  areas return `HitType::Activate`.
+- **Resize animation**: `tile_size_from` is computed from the snapshot window
+  size plus the *current* `normal_insets()`. Insets change at the moment a
+  label is set, before the client's commit, so the "from" tile size equals what
+  was on screen. Window and tile interpolate together.
+
+### What happens when a label is added (tiled)
+
+`set-window-label` → `Mapped` labels change → `Layout::update_window()` →
+`ScrollingSpace::update_window()` → `Column::update_window()` →
+`Tile::update_window()` recomputes insets → `TileData::update()` →
+`Column::update_tile_sizes(false)` asks for a smaller window → the client
+commits → resize.
+
+Between the action and the client's commit, the tile is larger by the strip
+thickness. Tiles below move down, then back. A border-width rule change does
+the same today.
+
+**Rejected alternative:** defer the new insets until the client acknowledges
+the matching configure (as `sizing_mode` does). That breaks with unresponsive
+clients (the label would never appear), with floating windows (no configure),
+and with colour/text-only edits. Revisit only if the jump is noticeable in
+practice.
+
+Fixed heights: `WindowHeight::Fixed` is a **window** height, so a fixed-height
+window (for example, sized to 30 terminal lines) keeps its content height. Its
+tile grows, and auto-height siblings shrink. Column widths are **tile**
+widths, so a left/right label narrows the window.
+
+### Floating
+
+`FloatingSpace::update_window()` does not resize: the window keeps its size and
+the tile grows outward. **Decision:** keep the window's content in place by
+moving `logical_pos` by the change in `window_loc()` when insets change.
+Otherwise a shell hook that toggles a top label would make the window jump up
+and down. This also applies to border-width rule changes, a minor change from
+upstream behaviour.
+
+### Strip thickness
+
+- An edge's thickness is 0 with no labels; `label-height` if any label on it
+  has text; otherwise `color-only-height`. Rounded with
+  `round_logical_in_physical_max1`.
+- So turning a colour-only label into a text label can resize the window, if
+  no other label on that edge has text. Changing colour, or text to other
+  text, never does.
+- Corners: `top`/`bottom` strips span the full inner width. `left`/`right`
+  strips fill the space between them.
+- Config changes to `label-height`/`color-only-height` join the "border
+  changed → `update_sizes`" check in `Column::update_config()`.
+
+### Column labels (M3)
+
+`Column::extra_size()` is the column's single "space for column decorations"
+hook. It currently returns the tab indicator's space in tabbed mode. Column
+labels add to it, so these update automatically:
+
+- `resolve_column_width()`, `resolve_preset_width/height()`, the
+  expand-to-available-width and consume/expel width computations (grep
+  `extra_size().w`), the max tile height in `update_tile_sizes`, and toplevel
+  bounds in `refresh()`;
+- `tiles_origin()` adds the column label's `content_offset`, for normal sizing
+  only, next to the tab indicator's. Tile offsets, rendering, hit testing and
+  `tab_indicator_area()` all start from `tiles_origin()`, and the tab indicator
+  lands between the column label and the tiles.
+
+Places that need a manual change:
+
+- `update_tile_sizes_with_transaction()`: in **non-tabbed** mode,
+  `height_left = working_size.h - gaps_left` does not subtract `extra_size.h`
+  (it never had to). Subtract the column-label part.
+- `Column::width()` adds the tab indicator's width directly. Add the column
+  label's width.
+- The insert hint (grep `Adjust for place-within-column tab indicator`).
+- `Column::verify_invariants()` already includes `extra_size()` in its height
+  check.
+- A collapsed column has no column-label space: `width()` already returns
+  `COLLAPSED_WIDTH`. `extra_size()` must return zero when `collapsed`, or the
+  strip shifts down.
+- Fullscreen/maximized: `tiles_origin()` returns early and `width()` checks
+  `is_normal()`, so labels are hidden, consistent with window labels.
+
+Lifetime: columns move between workspaces and monitors as whole `Column`
+values (`remove_active_column()`/`add_column()`), so their labels move with
+them. **Gap:** an interactive move drags a *tile*. Dragging out the only tile
+of a labelled column destroys the column and its labels. Fix: carry the column
+labels in `RemovedTile` when the tile was alone, and reapply them when it
+lands as a new column.
+
+### Rendering, as it affects cost
+
+- **Colours** use `SolidColorRenderElement` per segment, which is cheap to
+  resize every frame.
+- **Text** uses one cached texture per label at its natural width, keyed by
+  (text, thickness, scale, active). It is cropped to its segment rather than
+  re-rendered, so a resize animation does not re-render Pango every frame.
+  (`CollapsedStrip` keys on size, which would re-render each frame.) No
+  ellipsis in v1.
+- **Melding** happens at render time: sort by (priority, key), give text
+  labels their measured width and colour-only labels a fixed block, then share
+  out the rest. Nothing in layout depends on it.
+- **Order**: elements pushed first are drawn on top, and the window is pushed
+  before the border. Push the strips after the window and before the border.
+  Extend each strip under the window by the window's corner radius on its
+  inner edge, so the window's rounded corners show label colour instead of a
+  gap. Caveat: translucent windows show that overlap.
+- **Visibility**: draw while `expanded_progress < 1`, like
+  `visual_border_width()`.
+
 ## Milestones
 
 ### M1: window labels via IPC, top and bottom
@@ -83,38 +292,33 @@ pub struct Label {
    fallback like `SetWindowWidth`. Colour as a string on the CLI, parsed with
    `csscolorparser` in the compositor (already a `niri-config` dependency).
    `niri-config/src/binds.rs` mirror and `From` arm. `Window.labels`.
-2. **Tile inset model** (the invasive step). Add a private
-   `Insets { top, right, bottom, left }` and `Tile::decoration_insets()` =
-   border on all sides + label strip per side (only in normal sizing mode).
-   Rewrite the size helpers to use it; `window_loc()` offsets by
-   `(left, top)` and centres only the leftover (fullscreen case). Keep
-   `effective_border_width()` for its caller. Border render size becomes
-   tile size minus border, not window size.
-   Audit `Tile::update_window()`'s fullscreen-transition border adjustments
-   (the `prev_sizing_mode.is_normal() && !self.border.is_off()` blocks) and the
-   resize animation's `tile_size_from`.
-3. **State and plumbing.** `Mapped::set_label/unset_label`; dispatch in
-   `src/input/mod.rs` resolves the id, mutates, calls
-   `layout.update_window()`, queues redraw. `Tile` caches the effective label
-   list and recomputes insets on `update_window()`; an inset change requests a
-   new size (animated through the existing resize animation); a colour/text
-   change only redraws.
-4. **Rendering.** New `src/layout/label.rs`: one `LabelStrip` per edge per
-   tile, owning the meld algorithm (sort by priority/key; text segments take
-   their measured text width, colour-only segments a fixed block, remainder
-   shared out) and a texture cache (reuse/extract the Pango code from
-   `collapsed_column.rs` into a shared helper). Draw inside the border, in
-   `Tile::render_inner()`, clipped to the tile's rounded shape. Inactive
-   transform: config `inactive-dim`/`inactive-desaturate` applied in Cairo;
-   cache key includes `is_active`.
+2. **Inset refactor with no behaviour change** (own commit). Introduce
+   `Insets`, `normal_insets()` and the cached `Tile` insets with labels always
+   empty. Route the tile helpers, `window_loc()` and the config+rules sites
+   through it (see "Geometry design"). The whole existing test suite,
+   including the proptest layout ops, must pass unchanged: this commit is the
+   upstream-merge risk, kept separate from feature code.
+3. **State and plumbing.** `Mapped` stores IPC labels and the effective list;
+   `LayoutElement::labels()`. Dispatch in `src/input/mod.rs` resolves the id,
+   mutates, calls `layout.update_window()`, queues redraw. Floating anchoring
+   of the window content.
+4. **Rendering.** `src/layout/label.rs`: strips per edge, render-time melding,
+   solid-colour segments plus cached natural-width text textures (Pango code
+   shared with `collapsed_column.rs`). Pushed between window and border.
+   Inactive transform on the colours; text keeps contrast.
 5. **Input.** Label area is inside `tile_size()` and outside the client input
    region, so `Tile::hit()` already returns `HitType::Activate`. Verify.
 6. **IPC output.** `make_ipc_window()` fills `labels`; changes emit
    `WindowOpenedOrChanged`. `niri msg windows` prints them.
 7. **Layout tests** (`src/layout/tests.rs`): `Op::SetWindowLabel`/`UnsetWindowLabel`
-   for proptest; explicit tests that a label shrinks the window by the strip
-   height and keeps the tile size; that colour/text changes send no configure;
-   that fullscreen ignores labels; that min/max sizes include the strip.
+   for proptest (the test window's `labels()` gets a setter); explicit tests
+   that a top label shrinks an auto-height window by the strip thickness and
+   keeps the tile size; that a fixed-height window keeps its window height;
+   that colour/text changes send no configure; that fullscreen ignores labels
+   and that unfullscreening restores them; that min/max sizes include the
+   strip; that `window_loc()` is `(left, top)`; that a floating window's
+   content does not move; that the first configure of a window with a rule
+   label already accounts for it (M2).
 
 ### M2: rules and vertical edges
 
@@ -129,14 +333,15 @@ pub struct Label {
 ### M3: column labels
 
 1. Actions `SetColumnLabel`/`UnsetColumnLabel` (id = any window in the column).
-2. `Column::labels`; a `ColumnLabels` decoration that contributes
-   `extra_size()`/`content_offset()` like the in-column tab indicator, combined
-   with it where both apply (grep every `tab_indicator.extra_size(` call site).
+2. `Column::labels`, folded into `Column::extra_size()` and `tiles_origin()`
+   plus the manual sites listed under "Column labels (M3)" in the geometry
+   design.
 3. Rendering in `ScrollingSpace::render()` next to the tab indicator, hit test
    in `window_under()` returning the column's active window with
    `HitType::Activate`.
-4. Labels move with the column (they live on it); moving a window out of the
-   column leaves them. `Window.column_labels` in IPC.
+4. Labels move with the column (they live on it); moving a window out of a
+   multi-window column leaves them; carry them in `RemovedTile` for a lone
+   tile. `Window.column_labels` in IPC.
 
 ### M4: tabbed columns
 
