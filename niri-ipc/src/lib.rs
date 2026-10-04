@@ -230,6 +230,38 @@ pub struct PickWindowDecoration {
     pub color: Option<[u8; 4]>,
 }
 
+/// Edge of a window or column that a label is drawn along.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+#[cfg_attr(feature = "clap", derive(clap::ValueEnum))]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub enum LabelSide {
+    /// Along the top edge.
+    #[default]
+    Top,
+    /// Along the bottom edge.
+    Bottom,
+    /// Along the left edge.
+    Left,
+    /// Along the right edge.
+    Right,
+}
+
+/// A compositor-drawn identity marker on a window or column.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct Label {
+    /// Name chosen by whoever set the label; one label per key.
+    pub key: String,
+    /// Edge the label is drawn along.
+    pub side: LabelSide,
+    /// Color of the label, as RGBA bytes.
+    pub color: [u8; 4],
+    /// Text shown on the label, if any.
+    pub text: Option<String>,
+    /// Order along the edge, ascending; ties are broken by key.
+    pub priority: i32,
+}
+
 /// Actions that niri can perform.
 // Variants in this enum should match the spelling of the ones in niri-config. Most, but not all,
 // variants from niri-config should be present here.
@@ -1023,6 +1055,46 @@ pub enum Action {
         #[cfg_attr(feature = "clap", arg(long))]
         id: u64,
     },
+    /// Set or replace a label on a window.
+    ///
+    /// Labels are colored strips, optionally with text, along an edge of the window. They take
+    /// space from the window like the border does. Labels with the same key are replaced.
+    SetWindowLabel {
+        /// Id of the window to label.
+        ///
+        /// If `None`, uses the focused window.
+        #[cfg_attr(feature = "clap", arg(long))]
+        id: Option<u64>,
+        /// Key of the label.
+        #[cfg_attr(feature = "clap", arg(long))]
+        key: String,
+        /// Edge to draw the label along.
+        #[cfg_attr(feature = "clap", arg(long, value_enum, default_value_t))]
+        side: LabelSide,
+        /// Color of the label, in CSS syntax as in the config (e.g. "red", "#ff000080").
+        #[cfg_attr(feature = "clap", arg(long))]
+        color: String,
+        /// Order along the edge, ascending; ties are broken by key.
+        #[cfg_attr(
+            feature = "clap",
+            arg(long, default_value_t = 0, allow_hyphen_values = true)
+        )]
+        priority: i32,
+        /// Text to show on the label.
+        #[cfg_attr(feature = "clap", arg())]
+        text: Option<String>,
+    },
+    /// Remove a label from a window.
+    UnsetWindowLabel {
+        /// Id of the window.
+        ///
+        /// If `None`, uses the focused window.
+        #[cfg_attr(feature = "clap", arg(long))]
+        id: Option<u64>,
+        /// Key of the label to remove.
+        #[cfg_attr(feature = "clap", arg(long))]
+        key: String,
+    },
     /// Reload the config file.
     ///
     /// Can be useful for scripts changing the config file, to avoid waiting the small duration for
@@ -1437,6 +1509,12 @@ pub struct Window {
     ///
     /// The timestamp comes from the monotonic clock.
     pub focus_timestamp: Option<Timestamp>,
+    /// Labels drawn on this window, sorted by side, priority and key.
+    ///
+    /// These are the effective labels: labels set over IPC override labels from window rules
+    /// with the same key.
+    #[serde(default)]
+    pub labels: Vec<Label>,
 }
 
 /// A moment in time.

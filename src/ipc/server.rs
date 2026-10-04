@@ -4,6 +4,7 @@ use std::ffi::OsStr;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 use std::{env, io, process};
 
@@ -497,6 +498,12 @@ fn validate_action(action: &Action) -> Result<(), String> {
         }
     }
 
+    if let Action::SetWindowLabel { color, .. } = action {
+        if let Err(err) = niri_config::Color::from_str(color) {
+            return Err(format!("invalid color {color:?}: {err}"));
+        }
+    }
+
     Ok(())
 }
 
@@ -543,6 +550,7 @@ fn make_ipc_window(
         is_urgent: mapped.is_urgent(),
         layout,
         focus_timestamp: mapped.get_focus_timestamp().map(Timestamp::from),
+        labels: vec![],
     })
 }
 

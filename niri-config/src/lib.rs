@@ -35,6 +35,7 @@ pub mod debug;
 pub mod error;
 pub mod gestures;
 pub mod input;
+pub mod label;
 pub mod layer_rule;
 pub mod layout;
 pub mod misc;
@@ -51,6 +52,7 @@ pub use crate::debug::Debug;
 pub use crate::error::{ConfigIncludeError, ConfigParseResult};
 pub use crate::gestures::Gestures;
 pub use crate::input::{Input, ModKey, ScrollMethod, TrackLayout, WarpMouseToFocusMode, Xkb};
+pub use crate::label::{Label, LabelSide, Labels, LabelsPart};
 pub use crate::layer_rule::LayerRule;
 pub use crate::layout::*;
 pub use crate::misc::*;
@@ -884,6 +886,12 @@ mod tests {
                     color "rgb(255, 200, 127)"
                     gradient from="rgba(10, 20, 30, 1.0)" to="#0080ffff" relative-to="workspace-view"
                 }
+
+                labels {
+                    text-height 18
+                    font "monospace 10"
+                    inactive-dim 0.5
+                }
             }
 
             spawn-at-startup "alacritty" "-e" "fish"
@@ -1479,6 +1487,13 @@ mod tests {
                             },
                         },
                     ),
+                },
+                labels: Labels {
+                    text_height: 18.0,
+                    color_only_height: 4.0,
+                    font: "monospace 10",
+                    inactive_dim: 0.5,
+                    inactive_desaturate: 0.4,
                 },
                 preset_column_widths: [
                     Proportion(
