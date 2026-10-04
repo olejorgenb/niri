@@ -377,7 +377,7 @@ test suite before each commit.
 
 ### M1: window labels via IPC — done
 
-**As built** (2026-10-05, commits `bdc3f541`..`HEAD` on `feat/labels`),
+**As built** (2026-10-05, commits `bdc3f541`..`60c38957` on `feat/labels`),
 deviations from the steps below:
 
 - `normal_insets(config, border_width, labels, scale)` takes the border
@@ -486,6 +486,108 @@ configure size the client receives.
 **1.6 Docs.** `docs/wiki/IPC.md` (the actions),
 `docs/wiki/Configuration:-Layout.md` (the `labels {}` section). Mark M1 done in this plan, with a short "As built"
 note on any deviation.
+
+### Lessons from M1 (read before M2/M3)
+
+**Where the M2/M3 hooks are.** The M1 code leaves explicit `&[]`
+placeholders and `unreachable!()` arms where M2 plugs in:
+
+- Rule labels: `Mapped::recompute_labels()` calls
+  `label::effective_labels(&[], &self.ipc_labels)`; pass the rule labels and
+  call it from `recompute_window_rules()` too (and make that return `true`
+  when labels changed). `new_window_insets()` in `scrolling.rs` and
+  `floating.rs` pass `&[]` to `normal_insets()`; pass `&rules.labels`.
+  `Workspace::resolve_scrolling_width()` already uses `window.labels()`.
+  The layout `TestWindow::replace_labels()` also calls
+  `effective_labels(&[], ..)`.
+- Left/right drawing: `LabelStrips::render()` loops over `[Top, Bottom]`
+  only, and `layout_segments()` has `unreachable!()` arms for `Left`/`Right`.
+  Vertical strips must fit *between* the top and bottom strips (y from
+  `border + strips.top` to `h - border - strips.bottom`), so only round a
+  vertical strip's outer corner when there is no horizontal strip at that
+  corner; likewise a horizontal strip's corner radius is right as is (it
+  owns the corner). Extend vertical strips under the window by the
+  left/right corner radii, as `layout_segments()` does for top/bottom
+  (`strip_y` is the offset of the visible part within the extended rect;
+  vertical strips need the x equivalent). Segment lengths along a vertical
+  strip use the *strip* height, not `tile_size.h`.
+- `strip_insets()` gives each edge's thickness and is what rendering uses;
+  `normal_insets()` = border + strips.
+- M3 column labels can reuse `LabelStrips` and `StripsParams`: nothing in
+  them is tile-specific except the names (`tile_size` is just the rect the
+  strips are drawn inside, `border_width` the inset from it).
+
+**Rendering mechanics.**
+
+- `Tile::render_inner()` pushes the strips right after the window and before
+  the fullscreen backdrop and border (first pushed = on top). Text elements
+  are pushed before their segment's colour element.
+- Each segment keeps a persistent `SolidColorBuffer` and
+  `BorderRenderElement` (`update()` is a no-op when params are equal), so
+  idle frames don't damage. `render()` runs several times per frame
+  (snapshots, offscreen for open/alpha animations); that's fine because all
+  passes use the same params, and the text cache drops entries unused in the
+  last pass.
+- `has_border_shader` false (no shader) falls back to square
+  `SolidColorRenderElement`s.
+
+**Known visual limitation (accepted for now).** Clients that draw their own
+title bar with rounded corners (alacritty, GTK) but have no
+`geometry-corner-radius` rule show the border-background colour (not the
+label colour) in their transparent corners just inside the strip, because
+the strip only extends under the window by the *known* radius. Upstream has
+the same artefact with borders. If it bothers in practice: extend the strip
+by a fixed minimum under the window, but only when
+`draw-border-with-background` is in effect (then the area is already painted
+behind the window, so translucent windows don't get worse).
+
+**Floating.** A full-height floating window that gains a bottom label grows
+past the output edge (the tile grows outward, nothing re-clamps). Observed in
+the nested test, acceptable.
+
+**Testing techniques that worked.**
+
+- *Headless pixel check, no display needed.* Software EGL works in the
+  sandbox. A throwaway test in `src/tests/` (registered in `mod.rs`, removed
+  before committing): `Fixture::with_config(Config::parse_mem(kdl))`,
+  `f.niri_state().backend.headless().add_renderer()`, add an output, create
+  windows (for an opaque client, attach
+  `window.spbm.create_u32_rgba_buffer(r, g, b, a, &window.qh, ())` instead
+  of `attach_new_buffer()`, which is transparent), set labels with
+  `f.niri_state().do_action(Action::SetWindowLabel { .. }, false)`, ack the
+  configures, `niri_complete_animations()`, then inside
+  `state.backend.with_primary_renderer(|r| ..)`: `niri.update_render_elements(Some(&output))`,
+  `niri.render_to_vec(ctx, &output, false)` and
+  `render_helpers::render_to_vec(..., Fourcc::Abgr8888, elements.iter().rev())`,
+  then `utils::write_png_rgba8()`. Put `hotkey-overlay { skip-at-startup; }`
+  in the config or the overlay covers everything. Zoom crops with
+  `magick in.png -crop WxH+X+Y +repage -scale 800% out.png` (no PIL).
+- *Nested session.* The user starts
+  `./target/debug/niri -c <kdl>` (`target` is a symlink to the build dir);
+  find its socket as the second `$XDG_RUNTIME_DIR/niri.wayland-*.sock` and
+  drive it with `NIRI_SOCKET=... ./target/debug/niri msg ...`. The sandbox
+  blocks the socket (`Operation not permitted`), so those commands need the
+  sandbox disabled. `niri msg action screenshot-screen --path <abs path>`
+  writes a PNG you can read; `niri msg --json windows` gives
+  `tile_pos_in_workspace_view` + `window_offset_in_tile` for position checks.
+  `move-floating-window -x 0` sets x to 0 (absolute); use `-x +0`/omit.
+- *Clients:* foot snaps its size to whole cells, so its window size rarely
+  equals the configure size; use alacritty when checking exact inset
+  arithmetic. foot with `geometry-corner-radius` is good for corner checks.
+- Fixture tests: only `ack_last_and_commit()` when a new configure arrived,
+  otherwise the client acks a stale serial (`wrong configure serial`).
+- Layout tests: `TestWindow` is `TestWindow(Rc<Inner>, Vec<Label>)`; change
+  labels through `layout.with_windows_mut()` then
+  `layout.update_window(&id, None)`. Proptest `Op`s are derived, so new ops
+  (e.g. `SetColumnLabel`) join the random runs automatically; give them small
+  key ranges. `RUN_SLOW_TESTS=1 PROPTEST_CASES=20000 ... --release layout`
+  takes about 25 s.
+
+**Small gotchas.** `src/ipc/server.rs` needs `use crate::layout::LayoutElement as _;`
+to call `labels()` on `Mapped`. Config parse snapshot: the `parse` test in
+`niri-config/src/lib.rs` has an inline snapshot of the whole layout; extend
+both the KDL input and the snapshot by hand. `docs/wiki` KDL blocks are
+parse-tested (`cargo test -p niri-config --test wiki-parses`).
 
 ### M2: rules and vertical edges
 
