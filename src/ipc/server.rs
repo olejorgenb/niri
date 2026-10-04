@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::ffi::OsStr;
+use std::iter::zip;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -34,6 +35,7 @@ use smithay::wayland::shell::wlr_layer::{KeyboardInteractivity, Layer};
 use crate::backend::IpcOutputMap;
 use crate::input::pick_window_grab::PickWindowGrab;
 use crate::layout::workspace::WorkspaceId;
+use crate::layout::LayoutElement as _;
 use crate::niri::State;
 use crate::utils::{version, with_toplevel_role};
 use crate::window::Mapped;
@@ -550,7 +552,7 @@ fn make_ipc_window(
         is_urgent: mapped.is_urgent(),
         layout,
         focus_timestamp: mapped.get_focus_timestamp().map(Timestamp::from),
-        labels: vec![],
+        labels: mapped.labels().iter().map(niri_ipc::Label::from).collect(),
     })
 }
 
@@ -747,6 +749,10 @@ impl State {
             changed |= with_toplevel_role(mapped.toplevel(), |role| {
                 ipc_win.title != role.title || ipc_win.app_id != role.app_id
             });
+
+            changed |= ipc_win.labels.len() != mapped.labels().len()
+                || zip(&ipc_win.labels, mapped.labels())
+                    .any(|(ipc, label)| *ipc != niri_ipc::Label::from(label));
 
             if changed {
                 let window = make_ipc_window(mapped, ws_id, window_layout);
