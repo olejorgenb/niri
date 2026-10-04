@@ -90,7 +90,10 @@ A floating window keeps its size, and its tile grows outward.
 See the [`labels` layout section](./Configuration:-Layout.md#labels) for strip thickness, font and the look of unfocused windows.
 
 Labels belong to the window: they move with it and survive config reloads.
-`niri msg windows` and the `labels` field of windows in the event stream show the labels of each window.
+`niri msg windows` and the `labels` field of windows in the event stream show the labels of each window, including those from window rules.
+
+Labels can also come from the [`label` window rule](./Configuration:-Window-Rules.md#label).
+A label set over IPC overrides a rule label with the same key, and unsetting it brings the rule label back.
 
 ### Backwards Compatibility
 

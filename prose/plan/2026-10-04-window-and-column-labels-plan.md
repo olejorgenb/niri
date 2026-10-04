@@ -1,6 +1,6 @@
 # Plan: labels on windows and columns
 
-Status: **M1 done** on `feat/labels` (2026-10-05); M2–M3 ready for
+Status: **M1 and M2 done** on `feat/labels` (2026-10-05); M3 ready for
 implementation, M4–M5 outlined.
 Written 2026-10-04 against `758168e8` (`piri-v26.04`). The user reviewed and
 agreed to every decision and trade-off below on 2026-10-04. Implements
@@ -602,7 +602,54 @@ to call `labels()` on `Mapped`. Config parse snapshot: the `parse` test in
 both the KDL input and the snapshot by hand. `docs/wiki` KDL blocks are
 parse-tested (`cargo test -p niri-config --test wiki-parses`).
 
-### M2: rules and vertical edges
+### M2: rules and vertical edges — done
+
+**As built** (2026-10-05, commit `bfdae20d` and the two after it, on `feat/labels`),
+deviations from the steps below and things M3 should know:
+
+- `niri_config::Label` derives `knuffel::Decode` directly (key as the node
+  argument, `color` a required child), so the rule type and the runtime
+  type stay one type.
+- `Mapped::recompute_labels()` runs in `Mapped::new()` and whenever
+  `recompute_window_rules()` sees changed rules. That function already
+  returns `true` for any rules change, and `ResolvedWindowRules` includes
+  the labels, so no extra flag was needed.
+- The "first configure accounts for rule labels" test went into
+  `src/tests/labels.rs` (`rule_labels_follow_title`), not
+  `window_opening.rs`, to keep the fork's tests additive. It also covers IPC
+  override and unset, and a title change dropping the rule label. Note that
+  the configure *bounds* follow the tile's current insets (the `refresh()`
+  sites), so they change with IPC labels too.
+- **Corner clipping changed.** Instead of giving the end segments their own
+  corner radius, every segment that overlaps a rounded corner of the area
+  inside the border (`touches_rounded_corner()`) uses a
+  `BorderRenderElement` whose `geometry` is that whole inner rect, offset
+  relative to the element, with the window's corner radius. The shader
+  allows geometry outside the element, so a left strip that starts below a
+  top strip thinner than the radius still follows the border's inner arc
+  exactly. Other segments stay `SolidColorBuffer`s.
+- **Gutter artefact fix:** vertical strips are pushed before (drawn on top
+  of) the horizontal ones. Consequence: the transparent wedge of a rounded
+  window corner where a top and a left strip meet shows the *left* strip's
+  colour. Accepted; making the horizontal strip own the wedge would need a
+  second element per vertical segment.
+- `SegmentLayout` is now `{ strip, rect }`: the visible strip (text goes
+  there) and the element rect (strip extended under the window). M3 can
+  reuse `layout_segments()` as is.
+- Text orientations: `Horizontal`, `Stacked`, `RotatedLeft` (reads bottom
+  to top, letter tops facing left), `RotatedRight` (top to bottom, tops
+  facing right): tops face out of the window on both sides. Text that
+  doesn't fit is cropped at the end of the reading direction, which for
+  `RotatedLeft` is the top of its texture. Stacked rows use a uniform
+  pitch (line height of the whole text), at most 500 graphemes; spaces
+  give empty rows.
+- `vertical-text` doesn't affect sizes, so `Column::update_config()`
+  ignores it; the next frame re-renders the text.
+- Checked with the headless PNG scratch test (now with all four edges, a
+  rounded window and both `vertical-text` modes) and unit tests on
+  `layout_segments()`/`touches_rounded_corner()`. Not yet checked in a
+  nested session.
+
 
 **2.1** Window-rule `label` children, `ResolvedWindowRules.labels`, merge by
 key. Pass `&rules.labels` at the pre-map sites (this is where "first configure

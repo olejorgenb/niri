@@ -94,6 +94,7 @@ layout {
         font "sans 11"
         inactive-dim 0.25
         inactive-desaturate 0.4
+        vertical-text "stacked"
     }
 
     struts {
@@ -513,10 +514,11 @@ layout {
 ### `labels`
 
 Settings for window labels: colored strips, optionally with text, that niri draws along an edge of a window.
-Labels are set [over IPC](./IPC.md#window-labels); this section controls how they look.
+Labels are set [over IPC](./IPC.md#window-labels) or with the [`label` window rule](./Configuration:-Window-Rules.md#label); this section controls how they look.
 
 Labels sit inside the border and take space from the window, like the border does.
 All labels on the same edge meld into one strip, which gets one segment per label.
+Top and bottom strips span the full width of the window; left and right strips fit between them.
 
 `text-height` sets the thickness of an edge that has at least one label with text, in logical pixels.
 `color-only-height` sets the thickness of an edge that only has labels without text.
@@ -528,8 +530,14 @@ Without a size, the text is sized to fit the strip.
 `inactive-dim` and `inactive-desaturate` control how labels of unfocused windows are drawn, from 0 (unchanged) to 1.
 The color is first desaturated, then darkened towards black.
 
+`vertical-text` sets how text is drawn on left and right labels:
+
+- `"stacked"` (the default): one upright character per row, top to bottom.
+- `"rotated"`: the text turned sideways, with the tops of the letters facing out of the window. It reads bottom to top on the left edge, and top to bottom on the right edge.
+
+Text that doesn't fit its segment is cut off at the end.
+
 Labels are hidden for fullscreen and maximized windows.
-Left and right labels take space, but aren't drawn yet.
 
 ```kdl
 layout {
@@ -539,6 +547,7 @@ layout {
         font "monospace bold 12"
         inactive-dim 0.4
         inactive-desaturate 0.6
+        vertical-text "rotated"
     }
 }
 ```
