@@ -16,10 +16,10 @@ functions. The one unavoidable invasive change is the tile inset model (M1.2).
 | Strip thickness | Configured, not measured: `label-height` (text) and `color-only-height` (colour-only). An edge is as thick as its thickest label. | Layout code must know tile insets without rendering text. |
 | Fullscreen / maximized | Labels follow the border: shown only in `SizingMode::Normal`. | `effective_border_width()` already has that rule; fullscreen size must equal the output. Configurable later. |
 | Floating windows | Same as tiled; no column labels. | Free once labels are tile insets. |
-| Column label vs. focus ring | The column label sits **outside** the tiles, like the tab indicator with `place-within-column`. The per-tile focus ring does not enclose it. | Focus ring is per tile, not per column. Enclosing the column label would need a column-level focus ring. Revisit after M3. |
+| Column label vs. focus ring | The column label sits **outside** the tiles, like the tab indicator with `place-within-column`. The per-tile focus ring does not enclose it. Deviates from the idea's diagram; agreed with the user. | Focus ring is per tile, not per column. Enclosing the column label would need a column-level focus ring. |
 | Lifetime | IPC labels belong to the window (or column) and survive moves and config reloads; rule labels are recomputed with the rules. | As the idea presumes. |
 | Text on left/right | Stacked graphemes first (reuse `collapsed_column.rs`), rotated as a later option. | Code exists. |
-| Block-out | When the target blocks out the window (`should_block_out`), draw colours but no text. | Text may be as sensitive as the title; the collapsed strip does the same. |
+| Block-out | Ignored: labels are drawn the same for every render target, even where the window is blocked out. | Simplest, chosen by the user: no `should_block_out` check and no extra texture-cache key. Label text is set by the user's own tooling. |
 | Overview / picker / screencast | Labels are part of the tile render, so they appear wherever tiles do. | No extra work; the picker shows thumbnails, not tiles. |
 
 ## Existing code this builds on
