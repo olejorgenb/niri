@@ -485,7 +485,10 @@ the first. Decide with the user before starting M4.
 ## Risks
 
 - **Upstream merges**: step 1.1 rewrites `tile.rs` size helpers. Keeping it a
-  pure refactor commit makes conflicts easy to re-derive.
+  pure refactor commit makes conflicts easy to re-derive. The fork stays on
+  stable releases. Upstream `main` doesn't touch the plan's sizing code but
+  rewrites the column render/hit loops that M3 extends: see
+  `prose/next-rebase/2026-10-04-upstream-main-conflicts.md`.
 - **Proptest invariants**: `Column::verify_invariants()` checks that requested
   tile heights fit the working area. Label insets go through the same helpers,
   so they should hold; if a case fails, suspect a site still using raw border
