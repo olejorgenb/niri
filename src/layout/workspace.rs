@@ -902,7 +902,11 @@ impl<W: LayoutElement> Workspace<W> {
                 let rules = window.rules();
                 let border = self.options.layout.border.merged_with(&rules.border);
                 let scale = self.scale.fractional_scale();
-                fixed += label::normal_insets(label::border_width(&border, scale)).horizontal();
+                let border_width = label::border_width(&border, scale);
+                let labels = window.labels();
+                let insets =
+                    label::normal_insets(&self.options.layout.labels, border_width, labels, scale);
+                fixed += insets.horizontal();
 
                 ColumnWidth::Fixed(fixed)
             }

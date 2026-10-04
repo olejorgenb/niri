@@ -1,7 +1,8 @@
 use std::cell::{Cell, Ref, RefCell};
+use std::collections::BTreeMap;
 use std::time::Duration;
 
-use niri_config::{Color, Config, CornerRadius, GradientInterpolation, WindowRule};
+use niri_config::{Color, Config, CornerRadius, GradientInterpolation, Label, WindowRule};
 use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
 use smithay::backend::renderer::element::Kind;
 use smithay::backend::renderer::gles::GlesRenderer;
@@ -24,7 +25,7 @@ use wayland_backend::server::Credentials;
 use super::{ResolvedWindowRules, WindowRef};
 use crate::handlers::KdeDecorationsModeState;
 use crate::layout::{
-    ConfigureIntent, InteractiveResizeData, LayoutElement, LayoutElementRenderElement,
+    label, ConfigureIntent, InteractiveResizeData, LayoutElement, LayoutElementRenderElement,
     LayoutElementRenderSnapshot, SizingMode,
 };
 use crate::niri_render_elements;
@@ -87,6 +88,13 @@ pub struct Mapped {
 
     /// Whether this has an urgent indicator.
     is_urgent: bool,
+
+    /// Labels set over IPC, by key.
+    ipc_labels: BTreeMap<String, Label>,
+
+    /// Effective labels: labels from window rules overridden by IPC labels with the same key,
+    /// sorted by side, priority and key.
+    labels: Vec<Label>,
 
     /// Whether this window has the keyboard focus.
     is_focused: bool,
@@ -291,6 +299,8 @@ impl Mapped {
             needs_frame_callback: false,
             offscreen_data: RefCell::new(None),
             is_urgent: false,
+            ipc_labels: BTreeMap::new(),
+            labels: Vec::new(),
             is_focused: false,
             is_active_in_column: true,
             is_floating: false,
@@ -620,6 +630,31 @@ impl Mapped {
 
     pub fn is_urgent(&self) -> bool {
         self.is_urgent
+    }
+
+    /// Sets or replaces the IPC label with the same key. Returns whether the effective labels
+    /// changed.
+    pub fn set_ipc_label(&mut self, label: Label) -> bool {
+        self.ipc_labels.insert(label.key.clone(), label);
+        self.recompute_labels()
+    }
+
+    /// Removes the IPC label with this key. Returns whether the effective labels changed.
+    pub fn unset_ipc_label(&mut self, key: &str) -> bool {
+        if self.ipc_labels.remove(key).is_none() {
+            return false;
+        }
+        self.recompute_labels()
+    }
+
+    fn recompute_labels(&mut self) -> bool {
+        // Window rules don't have labels yet.
+        let labels = label::effective_labels(&[], &self.ipc_labels);
+        if labels == self.labels {
+            return false;
+        }
+        self.labels = labels;
+        true
     }
 }
 
@@ -1370,6 +1405,10 @@ impl LayoutElement for Mapped {
 
     fn rules(&self) -> &ResolvedWindowRules {
         &self.rules
+    }
+
+    fn labels(&self) -> &[Label] {
+        &self.labels
     }
 
     fn take_animation_snapshot(&mut self) -> Option<LayoutElementRenderSnapshot> {

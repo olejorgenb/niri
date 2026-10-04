@@ -327,6 +327,11 @@ pub trait LayoutElement {
 
     fn rules(&self) -> &ResolvedWindowRules;
 
+    /// Effective labels of this window, sorted by side, priority and key.
+    fn labels(&self) -> &[niri_config::Label] {
+        &[]
+    }
+
     /// Runs periodic clean-up tasks.
     fn refresh(&self);
 

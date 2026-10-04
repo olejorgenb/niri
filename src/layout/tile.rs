@@ -760,7 +760,12 @@ impl<W: LayoutElement> Tile<W> {
         } else {
             self.border.width()
         };
-        label::normal_insets(border_width)
+        label::normal_insets(
+            &self.options.layout.labels,
+            border_width,
+            self.window.labels(),
+            self.scale,
+        )
     }
 
     /// Insets as if in normal sizing mode, regardless of the current sizing mode.

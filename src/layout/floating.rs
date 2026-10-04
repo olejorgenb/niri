@@ -344,7 +344,13 @@ impl<W: LayoutElement> FloatingSpace<W> {
     /// Insets of a new tile for a window with these rules, before it has a tile.
     fn new_window_insets(&self, rules: &ResolvedWindowRules) -> Insets {
         let border_config = self.options.layout.border.merged_with(&rules.border);
-        label::normal_insets(label::border_width(&border_config, self.scale))
+        // Before mapping, only rule labels can exist.
+        label::normal_insets(
+            &self.options.layout.labels,
+            label::border_width(&border_config, self.scale),
+            &[],
+            self.scale,
+        )
     }
 
     pub fn new_window_toplevel_bounds(&self, rules: &ResolvedWindowRules) -> Size<i32, Logical> {
@@ -1042,9 +1048,21 @@ impl<W: LayoutElement> FloatingSpace<W> {
         }
 
         let prev_size = data.size;
+        let prev_insets = tile.normal_insets();
 
         tile.update_window();
         data.update(tile);
+
+        // Keep the window content in place when its insets change (labels added or removed,
+        // border width rule changes): the tile grows or shrinks outward.
+        if tile.sizing_mode().is_normal() {
+            let insets = tile.normal_insets();
+            let offset =
+                Point::from((prev_insets.left - insets.left, prev_insets.top - insets.top));
+            if offset != Point::from((0., 0.)) {
+                data.set_logical_pos(data.logical_pos + offset);
+            }
+        }
 
         // When resizing by top/left edge, update the position accordingly.
         if let Some(resize) = resize {

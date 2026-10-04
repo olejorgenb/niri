@@ -674,6 +674,40 @@ impl State {
         }
     }
 
+    /// Changes the labels of the window with this id (or the focused window), and relayouts it if
+    /// they changed.
+    fn update_window_labels(
+        &mut self,
+        id: Option<u64>,
+        f: impl FnOnce(&mut crate::window::Mapped) -> bool,
+    ) {
+        let id = match id {
+            Some(id) => id,
+            None => match self.niri.layout.focus() {
+                Some(mapped) => mapped.id().get(),
+                None => return,
+            },
+        };
+
+        // Go through with_windows_mut() to also find a window during an interactive move.
+        let mut f = Some(f);
+        let mut changed = None;
+        self.niri.layout.with_windows_mut(|mapped, _| {
+            if mapped.id().get() == id {
+                if let Some(f) = f.take() {
+                    if f(mapped) {
+                        changed = Some(mapped.window.clone());
+                    }
+                }
+            }
+        });
+
+        if let Some(window) = changed {
+            self.niri.layout.update_window(&window, None);
+            self.niri.queue_redraw_all();
+        }
+    }
+
     pub fn do_action(&mut self, action: Action, allow_when_locked: bool) {
         if self.niri.is_locked() && !(allow_when_locked || allowed_when_locked(&action)) {
             return;
@@ -2407,8 +2441,11 @@ impl State {
                 }
                 self.niri.queue_redraw_all();
             }
-            Action::SetWindowLabel { .. } | Action::UnsetWindowLabel { .. } => {
-                // TODO: labels are not stored yet.
+            Action::SetWindowLabel { id, label } => {
+                self.update_window_labels(id, |mapped| mapped.set_ipc_label(label));
+            }
+            Action::UnsetWindowLabel { id, key } => {
+                self.update_window_labels(id, |mapped| mapped.unset_ipc_label(&key));
             }
             Action::LoadConfigFile(path) => {
                 if let Some(watcher) = &self.niri.config_file_watcher {

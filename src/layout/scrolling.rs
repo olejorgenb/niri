@@ -472,7 +472,13 @@ impl<W: LayoutElement> ScrollingSpace<W> {
     /// Insets of a new tile for a window with these rules, before it has a tile.
     fn new_window_insets(&self, rules: &ResolvedWindowRules) -> Insets {
         let border_config = self.options.layout.border.merged_with(&rules.border);
-        label::normal_insets(label::border_width(&border_config, self.scale))
+        // Before mapping, only rule labels can exist.
+        label::normal_insets(
+            &self.options.layout.labels,
+            label::border_width(&border_config, self.scale),
+            &[],
+            self.scale,
+        )
     }
 
     pub fn new_window_toplevel_bounds(&self, rules: &ResolvedWindowRules) -> Size<i32, Logical> {
@@ -4458,6 +4464,14 @@ impl<W: LayoutElement> Column<W> {
         }
 
         if self.options.layout.tab_indicator != options.layout.tab_indicator {
+            update_sizes = true;
+        }
+
+        let labels = &self.options.layout.labels;
+        let new_labels = &options.layout.labels;
+        if labels.text_height != new_labels.text_height
+            || labels.color_only_height != new_labels.color_only_height
+        {
             update_sizes = true;
         }
 
