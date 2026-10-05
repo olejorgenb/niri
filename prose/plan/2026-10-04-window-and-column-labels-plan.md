@@ -1,7 +1,7 @@
 # Plan: labels on windows and columns
 
 Status: **M1, M2 and M3 done** on `feat/labels` (2026-10-05); M4–M5
-outlined (M4 needs the user's answer to its open question first).
+outlined (M4's open question is answered: all labels per tab).
 Written 2026-10-04 against `758168e8` (`piri-v26.04`). The user reviewed and
 agreed to every decision and trade-off below on 2026-10-04. Implements
 `prose/idea/2026-10-04-window-and-column-labels.md`; read that first for the
@@ -772,9 +772,11 @@ on insertion as a new column. `Window.column_labels` in IPC.
 In tabbed display with `replace-tab-indicator`, render each tab's window
 labels for the tab-indicator side as one melded strip, one segment per tab.
 Suppress `TabIndicator` rendering and its `extra_size()` for that column.
-Clicking a segment switches tab (reuse the `is_tab_indicator` hit path). Still
-open: whether a tab segment shows all of its window's labels melded, or only
-the first. Decide with the user before starting M4.
+Clicking a segment switches tab (reuse the `is_tab_indicator` hit path).
+**Decided 2026-10-05:** a tab segment shows *all* of its window's labels for
+that side, melded. The user isn't fully sure about this long term (see the
+tab-indicator text idea under "Open, not blocking"), so keep the choice easy
+to change.
 
 ### M5: integration (outline)
 
@@ -804,3 +806,6 @@ the first. Decide with the user before starting M4.
 - Click on a label beyond tab switching (for example, drag like a title bar).
 - Column labels from rules (columns have no rules).
 - Exposing strip geometry in IPC `WindowLayout`.
+- Text in tab indicators (user idea, 2026-10-05): tab segments that carry
+  text could take over the role labels play in collapsed/tabbed columns.
+  Might change M4's "all labels per tab" later.
