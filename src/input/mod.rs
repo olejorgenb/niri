@@ -1,7 +1,7 @@
 use std::any::Any;
 use std::cmp::min;
 use std::collections::hash_map::Entry;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::time::Duration;
 
 use calloop::timer::{TimeoutAction, Timer};
@@ -704,6 +704,29 @@ impl State {
 
         if let Some(window) = changed {
             self.niri.layout.update_window(&window, None);
+            self.niri.queue_redraw_all();
+        }
+    }
+
+    fn update_column_labels(
+        &mut self,
+        id: Option<u64>,
+        f: impl FnOnce(&mut BTreeMap<String, niri_config::Label>) -> bool,
+    ) {
+        let window = match id {
+            Some(id) => self
+                .niri
+                .layout
+                .windows()
+                .find(|(_, mapped)| mapped.id().get() == id)
+                .map(|(_, mapped)| mapped.window.clone()),
+            None => self.niri.layout.focus().map(|mapped| mapped.window.clone()),
+        };
+        let Some(window) = window else {
+            return;
+        };
+
+        if self.niri.layout.update_column_labels(&window, f) {
             self.niri.queue_redraw_all();
         }
     }
@@ -2446,6 +2469,14 @@ impl State {
             }
             Action::UnsetWindowLabel { id, key } => {
                 self.update_window_labels(id, |mapped| mapped.unset_ipc_label(&key));
+            }
+            Action::SetColumnLabel { id, label } => {
+                self.update_column_labels(id, |labels| {
+                    labels.insert(label.key.clone(), label.clone()) != Some(label)
+                });
+            }
+            Action::UnsetColumnLabel { id, key } => {
+                self.update_column_labels(id, |labels| labels.remove(&key).is_some());
             }
             Action::LoadConfigFile(path) => {
                 if let Some(watcher) = &self.niri.config_file_watcher {

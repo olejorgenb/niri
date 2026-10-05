@@ -398,6 +398,16 @@ pub enum Action {
         key: String,
     },
     #[knuffel(skip)]
+    SetColumnLabel {
+        id: Option<u64>,
+        label: Label,
+    },
+    #[knuffel(skip)]
+    UnsetColumnLabel {
+        id: Option<u64>,
+        key: String,
+    },
+    #[knuffel(skip)]
     LoadConfigFile(#[knuffel(argument)] Option<String>),
     #[knuffel(skip)]
     MruAdvance {
@@ -764,6 +774,25 @@ impl From<niri_ipc::Action> for Action {
                 },
             },
             niri_ipc::Action::UnsetWindowLabel { id, key } => Self::UnsetWindowLabel { id, key },
+            niri_ipc::Action::SetColumnLabel {
+                id,
+                key,
+                side,
+                color,
+                priority,
+                text,
+            } => Self::SetColumnLabel {
+                id,
+                label: Label {
+                    key,
+                    side: side.into(),
+                    // validate_action() on the IPC server rejects unparsable colors.
+                    color: Color::from_str(&color).unwrap_or_default(),
+                    text,
+                    priority,
+                },
+            },
+            niri_ipc::Action::UnsetColumnLabel { id, key } => Self::UnsetColumnLabel { id, key },
             niri_ipc::Action::LoadConfigFile { path } => Self::LoadConfigFile(path),
         }
     }

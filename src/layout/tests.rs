@@ -737,6 +737,21 @@ enum Op {
         #[proptest(strategy = "0..=2u8")]
         key: u8,
     },
+    SetColumnLabel {
+        #[proptest(strategy = "1..=5usize")]
+        id: usize,
+        #[proptest(strategy = "0..=2u8")]
+        key: u8,
+        #[proptest(strategy = "arbitrary_label_side()")]
+        side: LabelSide,
+        text: bool,
+    },
+    UnsetColumnLabel {
+        #[proptest(strategy = "1..=5usize")]
+        id: usize,
+        #[proptest(strategy = "0..=2u8")]
+        key: u8,
+    },
     Communicate(#[proptest(strategy = "1..=5usize")] usize),
     Refresh {
         is_active: bool,
@@ -1562,6 +1577,22 @@ impl Op {
                 if changed {
                     layout.update_window(&id, None);
                 }
+            }
+            Op::SetColumnLabel {
+                id,
+                key,
+                side,
+                text,
+            } => {
+                let label = test_label(key, side, text);
+                layout.update_column_labels(&id, |labels| {
+                    labels.insert(label.key.clone(), label.clone()) != Some(label)
+                });
+            }
+            Op::UnsetColumnLabel { id, key } => {
+                layout.update_column_labels(&id, |labels| {
+                    labels.remove(&format!("key{key}")).is_some()
+                });
             }
             Op::Communicate(id) => {
                 let mut update = false;

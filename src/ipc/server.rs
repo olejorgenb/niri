@@ -500,7 +500,7 @@ fn validate_action(action: &Action) -> Result<(), String> {
         }
     }
 
-    if let Action::SetWindowLabel { color, .. } = action {
+    if let Action::SetWindowLabel { color, .. } | Action::SetColumnLabel { color, .. } = action {
         if let Err(err) = niri_config::Color::from_str(color) {
             return Err(format!("invalid color {color:?}: {err}"));
         }

@@ -1,10 +1,11 @@
 use std::cmp::max;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::Duration;
 
 use niri_config::utils::MergeWith as _;
 use niri_config::{
-    CenterFocusedColumn, CornerRadius, OutputName, PresetSize, Workspace as WorkspaceConfig,
+    CenterFocusedColumn, CornerRadius, Label, OutputName, PresetSize, Workspace as WorkspaceConfig,
 };
 use niri_ipc::{ColumnDisplay, PositionChange, SizeChange, WindowLayout};
 use smithay::backend::renderer::element::Kind;
@@ -1092,6 +1093,15 @@ impl<W: LayoutElement> Workspace<W> {
     /// No-op if `window` is not a tiled window in the scrolling layout (e.g. it is floating).
     pub fn move_column_to_index_by_id(&mut self, window: &W::Id, index: usize) {
         self.scrolling.move_column_to_index_of(window, index);
+    }
+
+    /// Changes the labels of the column containing `window`; floating windows have none.
+    pub fn update_column_labels(
+        &mut self,
+        window: &W::Id,
+        f: impl FnOnce(&mut BTreeMap<String, Label>) -> bool,
+    ) -> bool {
+        self.scrolling.update_column_labels(window, f)
     }
 
     pub fn move_down(&mut self) -> bool {

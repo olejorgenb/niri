@@ -333,3 +333,231 @@ fn label_with_border_at_fractional_scale() {
     assert_eq!(offset, (rounded.x, rounded.y));
     assert!(offset.1 > offset.0);
 }
+
+fn column_label_op(id: usize, side: LabelSide, text: bool) -> Op {
+    Op::SetColumnLabel {
+        id,
+        key: 0,
+        side,
+        text,
+    }
+}
+
+fn settle_all() -> [Op; 3] {
+    [
+        Op::Communicate(1),
+        Op::Communicate(2),
+        Op::CompleteAnimations,
+    ]
+}
+
+fn tile_pos(layout: &Layout<TestWindow>, id: usize) -> (f64, f64) {
+    let (_, pos, _) = layout
+        .active_workspace()
+        .unwrap()
+        .tiles_with_render_positions()
+        .find(|(tile, _, _)| *tile.window().id() == id)
+        .unwrap();
+    (pos.x, pos.y)
+}
+
+fn two_windows(options: Options, same_column: bool) -> Layout<TestWindow> {
+    let mut ops = vec![
+        Op::AddOutput(1),
+        Op::AddWindow {
+            params: TestWindowParams::new(1),
+        },
+        Op::AddWindow {
+            params: TestWindowParams::new(2),
+        },
+    ];
+    if same_column {
+        ops.push(Op::ConsumeOrExpelWindowLeft { id: None });
+    }
+    let mut layout = check_ops_with_options(options, ops);
+    check_ops_on_layout(&mut layout, settle_all());
+    layout
+}
+
+#[test]
+fn column_top_label_shifts_tiles_down() {
+    let mut layout = two_windows(options(), true);
+    let before_1 = info(&layout, 1);
+    let before_2 = info(&layout, 2);
+    let before_pos_1 = tile_pos(&layout, 1);
+    let before_pos_2 = tile_pos(&layout, 2);
+
+    check_ops_on_layout(&mut layout, [column_label_op(2, LabelSide::Top, true)]);
+    check_ops_on_layout(&mut layout, settle_all());
+    let after_1 = info(&layout, 1);
+    let after_2 = info(&layout, 2);
+
+    assert_eq!(tile_pos(&layout, 1).0, before_pos_1.0);
+    assert_eq!(tile_pos(&layout, 1).1, before_pos_1.1 + TEXT_HEIGHT);
+    // The tiles share the lost height; window labels and offsets are untouched.
+    let total =
+        |a: &niri_ipc::WindowLayout, b: &niri_ipc::WindowLayout| a.tile_size.1 + b.tile_size.1;
+    assert_eq!(
+        total(&after_1, &after_2),
+        total(&before_1, &before_2) - TEXT_HEIGHT
+    );
+    assert_eq!(
+        after_1.window_offset_in_tile,
+        before_1.window_offset_in_tile
+    );
+    assert_eq!(
+        tile_pos(&layout, 2).1 + after_2.tile_size.1,
+        before_pos_2.1 + before_2.tile_size.1
+    );
+
+    check_ops_on_layout(&mut layout, [Op::UnsetColumnLabel { id: 1, key: 0 }]);
+    check_ops_on_layout(&mut layout, settle_all());
+    assert_eq!(info(&layout, 1), before_1);
+    assert_eq!(info(&layout, 2), before_2);
+}
+
+#[test]
+fn column_bottom_label_keeps_tiles_in_place() {
+    let mut layout = one_window(TestWindowParams::new(1));
+    let before = info(&layout, 1);
+    let before_pos = tile_pos(&layout, 1);
+
+    check_ops_on_layout(&mut layout, [column_label_op(1, LabelSide::Bottom, false)]);
+    check_ops_on_layout(&mut layout, settle(1));
+    let after = info(&layout, 1);
+
+    assert_eq!(tile_pos(&layout, 1), before_pos);
+    assert_eq!(after.tile_size.1, before.tile_size.1 - COLOR_ONLY_HEIGHT);
+}
+
+#[test]
+fn column_left_label_keeps_proportional_column_width() {
+    let mut layout = two_windows(options(), false);
+    check_ops_on_layout(
+        &mut layout,
+        [
+            Op::FocusColumnLeft,
+            Op::SetColumnWidth(SizeChange::SetProportion(50.)),
+        ],
+    );
+    check_ops_on_layout(&mut layout, settle_all());
+    let gap_before = tile_pos(&layout, 2).0 - tile_pos(&layout, 1).0;
+    let before = info(&layout, 1);
+
+    check_ops_on_layout(&mut layout, [column_label_op(1, LabelSide::Left, true)]);
+    check_ops_on_layout(&mut layout, settle_all());
+    let after = info(&layout, 1);
+
+    assert_eq!(
+        tile_pos(&layout, 2).0 - tile_pos(&layout, 1).0,
+        gap_before - TEXT_HEIGHT
+    );
+    assert_eq!(after.tile_size.0, before.tile_size.0 - TEXT_HEIGHT);
+    assert_eq!(after.tile_size.1, before.tile_size.1);
+}
+
+#[test]
+fn column_right_label_widens_fixed_width_column() {
+    let mut layout = two_windows(options(), false);
+    check_ops_on_layout(
+        &mut layout,
+        [
+            Op::FocusColumnLeft,
+            Op::SetColumnWidth(SizeChange::SetFixed(500)),
+        ],
+    );
+    check_ops_on_layout(&mut layout, settle_all());
+    let gap_before = tile_pos(&layout, 2).0 - tile_pos(&layout, 1).0;
+    let before = info(&layout, 1);
+
+    check_ops_on_layout(&mut layout, [column_label_op(1, LabelSide::Right, false)]);
+    check_ops_on_layout(&mut layout, settle_all());
+    let after = info(&layout, 1);
+
+    assert_eq!(after.tile_size, before.tile_size);
+    assert_eq!(
+        tile_pos(&layout, 2).0 - tile_pos(&layout, 1).0,
+        gap_before + COLOR_ONLY_HEIGHT
+    );
+}
+
+#[test]
+fn column_label_sits_outside_tab_indicator() {
+    let mut options = options();
+    options.layout.tab_indicator.place_within_column = true;
+    options.layout.tab_indicator.position = niri_config::TabIndicatorPosition::Left;
+    let mut layout = two_windows(options, true);
+    check_ops_on_layout(
+        &mut layout,
+        [
+            Op::SetColumnDisplay(ColumnDisplay::Tabbed),
+            Op::SetColumnWidth(SizeChange::SetProportion(50.)),
+        ],
+    );
+    check_ops_on_layout(&mut layout, settle_all());
+    let before = info(&layout, 2);
+    let before_pos = tile_pos(&layout, 2);
+
+    check_ops_on_layout(&mut layout, [column_label_op(2, LabelSide::Left, true)]);
+    check_ops_on_layout(&mut layout, settle_all());
+    let after = info(&layout, 2);
+
+    // The tiles move right by the strip and shrink by it; the tab indicator moves with them.
+    assert_eq!(tile_pos(&layout, 2).0, before_pos.0 + TEXT_HEIGHT);
+    assert_eq!(after.tile_size.0, before.tile_size.0 - TEXT_HEIGHT);
+}
+
+#[test]
+fn collapsed_column_hides_column_labels() {
+    let mut layout = one_window(TestWindowParams::new(1));
+    check_ops_on_layout(&mut layout, [column_label_op(1, LabelSide::Top, true)]);
+    check_ops_on_layout(&mut layout, settle(1));
+    let labelled = info(&layout, 1);
+
+    check_ops_on_layout(&mut layout, [Op::ToggleColumnCollapsed]);
+    check_ops_on_layout(&mut layout, settle(1));
+    check_ops_on_layout(&mut layout, [Op::ToggleColumnCollapsed]);
+    check_ops_on_layout(&mut layout, settle(1));
+    assert_eq!(info(&layout, 1), labelled);
+}
+
+#[test]
+fn fullscreen_hides_column_labels() {
+    let mut layout = one_window(TestWindowParams::new(1));
+    check_ops_on_layout(
+        &mut layout,
+        [
+            column_label_op(1, LabelSide::Top, true),
+            Op::SetColumnLabel {
+                id: 1,
+                key: 1,
+                side: LabelSide::Left,
+                text: false,
+            },
+        ],
+    );
+    check_ops_on_layout(&mut layout, settle(1));
+    let normal = info(&layout, 1);
+
+    check_ops_on_layout(&mut layout, [Op::FullscreenWindow(1)]);
+    check_ops_on_layout(&mut layout, settle(1));
+    let fullscreen = info(&layout, 1);
+    let view_size = tile(&layout, 1).view_size();
+    assert_eq!(fullscreen.tile_size, (view_size.w, view_size.h));
+    assert_eq!(tile_pos(&layout, 1), (0., 0.));
+
+    check_ops_on_layout(&mut layout, [Op::FullscreenWindow(1)]);
+    check_ops_on_layout(&mut layout, settle(1));
+    assert_eq!(info(&layout, 1), normal);
+}
+
+#[test]
+fn floating_window_ignores_column_label() {
+    let mut params = TestWindowParams::new(1);
+    params.is_floating = true;
+    let mut layout = one_window(params);
+    assert!(!layout.update_column_labels(&1, |labels| {
+        labels.insert(String::from("key0"), test_label(0, LabelSide::Top, true));
+        true
+    }));
+}

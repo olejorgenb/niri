@@ -1095,6 +1095,47 @@ pub enum Action {
         #[cfg_attr(feature = "clap", arg(long))]
         key: String,
     },
+    /// Set or replace a label on a column.
+    ///
+    /// Column labels are drawn outside the column's windows and span the whole column. They take
+    /// space from the windows. Labels with the same key are replaced. Floating windows have no
+    /// column, so this does nothing for them.
+    SetColumnLabel {
+        /// Id of any window in the column to label.
+        ///
+        /// If `None`, uses the focused window.
+        #[cfg_attr(feature = "clap", arg(long))]
+        id: Option<u64>,
+        /// Key of the label.
+        #[cfg_attr(feature = "clap", arg(long))]
+        key: String,
+        /// Edge to draw the label along.
+        #[cfg_attr(feature = "clap", arg(long, value_enum, default_value_t))]
+        side: LabelSide,
+        /// Color of the label, in CSS syntax as in the config (e.g. "red", "#ff000080").
+        #[cfg_attr(feature = "clap", arg(long))]
+        color: String,
+        /// Order along the edge, ascending; ties are broken by key.
+        #[cfg_attr(
+            feature = "clap",
+            arg(long, default_value_t = 0, allow_hyphen_values = true)
+        )]
+        priority: i32,
+        /// Text to show on the label.
+        #[cfg_attr(feature = "clap", arg())]
+        text: Option<String>,
+    },
+    /// Remove a label from a column.
+    UnsetColumnLabel {
+        /// Id of any window in the column.
+        ///
+        /// If `None`, uses the focused window.
+        #[cfg_attr(feature = "clap", arg(long))]
+        id: Option<u64>,
+        /// Key of the label to remove.
+        #[cfg_attr(feature = "clap", arg(long))]
+        key: String,
+    },
     /// Reload the config file.
     ///
     /// Can be useful for scripts changing the config file, to avoid waiting the small duration for
