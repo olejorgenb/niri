@@ -847,9 +847,8 @@ colour, column narrows the tiles, window offsets stay at the border);
 labels brings the tab indicator back; untab gives the labels back to the
 tiles and retab takes them again; live config edits to `position "top"`
 and toggling `replace-tab-indicator` off and on move the top labels between
-tiles and strip with the window size unchanged. Not checked by hand: mouse
-clicks on segments (no IPC for pointer input; covered by
-`tab_strip_click_switches_tab`).
+tiles and strip with the window size unchanged. The user confirmed that
+clicking a segment switches tabs.
 
 Original outline:
 
