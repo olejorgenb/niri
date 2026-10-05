@@ -95,6 +95,7 @@ layout {
         inactive-dim 0.25
         inactive-desaturate 0.4
         vertical-text "stacked"
+        // replace-tab-indicator
     }
 
     struts {
@@ -542,6 +543,16 @@ Labels are hidden for fullscreen and maximized windows.
 The same settings apply to [column labels](./IPC.md#column-labels), which sit outside the column's windows.
 Column labels of unfocused columns are drawn like labels of unfocused windows.
 
+`replace-tab-indicator` makes tabbed columns show their windows' labels in place of the [tab indicator](#tab-indicator).
+The column then gets a strip on the tab indicator's side (its `position`) with one segment per tab, equally long.
+Each segment shows all labels of that tab's window on that side, melded like on a window, and a tab whose window has no labels there gets the tab indicator's color.
+The windows' own strips on that side make way for it, and clicking a segment switches to that tab.
+In an unfocused column, the hidden tabs are dimmed twice, so the shown one stands out.
+
+The strip always takes space inside the column, whether or not the tab indicator has `place-within-column`, and it shows even with a single tab.
+`gaps-between-tabs` sets the space between segments.
+A tabbed column where no window has labels on that side keeps its tab indicator.
+
 ```kdl
 layout {
     labels {
@@ -551,6 +562,7 @@ layout {
         inactive-dim 0.4
         inactive-desaturate 0.6
         vertical-text "rotated"
+        replace-tab-indicator
     }
 }
 ```

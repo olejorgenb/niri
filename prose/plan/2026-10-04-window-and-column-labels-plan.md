@@ -1,7 +1,7 @@
 # Plan: labels on windows and columns
 
-Status: **M1, M2 and M3 done** on `feat/labels` (2026-10-05); M4–M5
-outlined (M4's open question is answered: all labels per tab).
+Status: **M1–M4 done** on `feat/labels` (2026-10-05); M5 outlined. M4 is
+not yet checked in a nested session.
 Written 2026-10-04 against `758168e8` (`piri-v26.04`). The user reviewed and
 agreed to every decision and trade-off below on 2026-10-04. Implements
 `prose/idea/2026-10-04-window-and-column-labels.md`; read that first for the
@@ -787,7 +787,64 @@ and hit testing in `window_under()` (the column's active window,
 **3.3** `RemovedTile` carries the labels of a lone tile's column; reapply them
 on insertion as a new column. `Window.column_labels` in IPC.
 
-### M4: tabbed columns (outline)
+### M4: tabbed columns — done
+
+**As built** (2026-10-05, commits `8f8b6f54` and `4011b72e` on `feat/labels`):
+
+- Config `layout { labels { replace-tab-indicator } }` (`Labels::replace_tab_indicator`).
+- The tab strip's side is the tab indicator's `position`
+  (`Column::tab_label_side()`, `Some` whenever the column is tabbed and the
+  option is on). **The tiles leave their labels on that side to the strip:**
+  `Tile::tab_label_side` (set through `Column::sync_tab_label_side()` in
+  `add_tile_at()`, `set_column_display()` and `update_config()`; cleared in
+  `remove_tile_by_idx()` and `FloatingSpace::add_tile_at()`) zeroes that
+  strip in `normal_insets()` and skips it when rendering (`StripsParams::skip_side`).
+  So the strip takes the tile strips' space instead of adding to it, and
+  windows don't get smaller than with labels on the tiles. `verify_invariants()`
+  checks that every tile's side matches its column's.
+- Thickness: `label::tab_strip_thickness()` over all tabs (text anywhere ▶
+  `text-height`, else `color-only-height`); zero ▶ no strip, and the tab
+  indicator shows as before. `Column::tab_extra()` returns the strip's
+  (offset, size), or the tab indicator's when there is no strip, and replaces
+  every `tab_indicator.extra_size()`/`content_offset()` call in `Column`.
+  The strip is always inside the column, in both tab indicator modes, and
+  ignores `off` and `hide-when-single-tab` (hiding it would hide labels).
+- Segments: `label::tab_rects()` splits the strip into **equal** tabs with
+  `gaps-between-tabs` between them, independent of text, so hit testing
+  needs no renderer. Inside a tab the labels meld with the usual
+  min-plus-equal-share split (`split_lengths()`, factored out of
+  `layout_segments()`). A tab without labels on the side gets its
+  `TabInfo` colour, halved in unfocused columns, like the tab indicator.
+  Segments are square and touch the tiles (no gap), like column labels.
+- Dimming (`tab_dim_level()`): the shown tab of the focused column is
+  undimmed; other tabs, and the shown tab of an unfocused column, get the
+  inactive transform once; hidden tabs of unfocused columns twice, so the
+  shown tab stays recognisable.
+- Order from outside in: column labels, tab strip, tiles
+  (`Column::tab_strip_area()` hangs off `tabbed_tiles_area()`; `label_area()`
+  includes the strip through `tab_extra()`).
+- New windows opening into a new tabbed column with a rule label on the tab
+  side: `new_column_tab_extra()` returns zero, since the tile's insets already
+  hold the strip.
+- Hit testing: a segment ▶ `Activate { is_tab_indicator: true }` for that tab;
+  the tab indicator hit path is skipped while the strip shows.
+- Tests: `src/layout/tests/labels.rs` (`tab_strip_*`, untabbing, expelling,
+  clicking) and unit tests for `tab_rects()`/`tab_strip_thickness()`.
+  Rendering checked with a headless scratch test
+  (`scratchpad/tab_strip_scratch.rs`, env `TABPOS`, `PWC` for
+  `place-within-column`): top and left, both tab indicator modes, a
+  column label outside the strip, an unlabelled tab, an unfocused column, and
+  a column with labels only on the other side keeping its tab indicator.
+- Known, accepted: switching a column to tabbed moves the tab-side labels from
+  the tiles to the strip at once, so tiles jump by the strip until the
+  client commits its new size.
+
+**Still to check in a nested session:** clicking tabs, adding/removing a
+label on a hidden tab (the strip appears/disappears and the tiles move),
+`toggle-column-tabbed-display` back and forth, config reload toggling the
+option, `position "left"`/`"right"` with `vertical-text "rotated"`.
+
+Original outline:
 
 In tabbed display with `replace-tab-indicator`, render each tab's window
 labels for the tab-indicator side as one melded strip, one segment per tab.
@@ -828,4 +885,8 @@ to change.
 - Exposing strip geometry in IPC `WindowLayout`.
 - Text in tab indicators (user idea, 2026-10-05): tab segments that carry
   text could take over the role labels play in collapsed/tabbed columns.
-  Might change M4's "all labels per tab" later.
+  Might change M4's "all labels per tab" later: the per-tab label choice is
+  the `on_side` filter in `LabelStrips::render_tabs()`.
+- Tab strip segments are equal length; long text crops. Sizing tabs by their
+  content would need text measurement in hit testing (cache rects from the
+  last render).
