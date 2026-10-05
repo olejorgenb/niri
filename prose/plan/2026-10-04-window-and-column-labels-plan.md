@@ -748,10 +748,30 @@ docs commit after them, on `feat/labels`), deviations and things M4 should know:
   use `Op::SetColumnWidth(SizeChange::SetProportion(50.))` to test the
   proportional case. IPC `tile_pos_in_workspace_view` is `None` for tiled
   windows; use `tiles_with_render_positions()` for positions.
-- Rendering checked with a headless PNG scratch test (four columns: window
-  plus column label, left/right, a stacked column with all four edges, a
-  tabbed column with the tab indicator inside the column label). Not yet
-  tried in a nested session.
+- Rendering checked with a headless PNG scratch test
+  (`scratchpad/column_label_scratch.rs`, same harness as M2's: four columns,
+  window plus column label, left/right, a stacked column with all four edges,
+  a tabbed column with the tab indicator inside the column label).
+
+**Lessons from M3 (nested session, 2026-10-05).** Checked: top/left/right/
+bottom column labels, dimming of unfocused columns, stacking into a labelled
+column (the joining window's carried labels drop), tabbed, fullscreen (hidden,
+restored), `move-window-to-workspace-down` carrying a lone column's labels.
+
+- **Bug found and fixed (`e5729737`):** with the default tab indicator
+  (*not* `place-within-column`), the indicator is drawn outside the tiles at
+  `gap`, which is exactly where a left/right column label is, so it overlapped
+  the strip. `tab_indicator_area()` now grows by the label insets in that
+  case (the old body is `tabbed_tiles_area()`, which `label_area()` uses). The
+  headless scratch only tested `place-within-column`; **M4 must test both tab
+  indicator modes.** The user said slightly wonky tab indicator + label
+  combinations are acceptable, since M4 replaces the indicator anyway.
+- Fullscreening the second window of a *normal* (non-tabbed) column expels it
+  into its own column (upstream behaviour), so it leaves the column labels
+  behind; to see labels hidden in fullscreen, use a lone or tabbed column.
+- Column labels on fixed-width test windows: foot/alacritty in the nested
+  session opened with proportional widths (config `default-column-width`),
+  so left/right labels narrowed them; layout-test windows are fixed width.
 
 
 **3.1** `Column.labels: BTreeMap<String, Label>`; `SetColumnLabel` and
