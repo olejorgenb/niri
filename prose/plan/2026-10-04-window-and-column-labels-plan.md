@@ -877,16 +877,20 @@ to change.
   colour should follow `wants_dark_text()` in `label.rs` (make it
   `pub(super)`). Unfocused dimming: probably reuse `transform_color()`.
   Ask the user if unsure.
-- kitty watcher: see the idea doc's "Bridging from inside a terminal: kitty"
-  section. Where it lives (`scripts/` here, which currently holds only the
-  user's untracked `smoke-nested.sh`, or the niro repo) is the user's call;
-  ask before writing. Needs no niri change.
+- kitty watcher: **decided 2026-10-05: not in this repo.** It goes in niro
+  (the user may move it to their personal config later). niri changes must
+  stay terminal-agnostic: generic capabilities that make a bridge like the
+  kitty watcher possible, never kitty-specific code. The watcher works with
+  today's IPC (focus correlation to map a kitty OS window to a niri window
+  id), so M5 in this repo is the collapsed-strip colour only. A generic
+  enabler for an *exact* window mapping (for example exposing a
+  client-provided tag in IPC, cf. `prose/idea/2026-09-25-widget-windows.md`
+  direction 3) is a separate idea, listed under "Open, not blocking".
 
 - `CollapsedStrip` (collapsed column and row) uses the first label's colour
   as its background.
-- kitty watcher (`on_set_user_var` → `niri msg action set-window-label`) in
-  `scripts/` or the niro repo, mapping kitty OS windows to niri windows as
-  described in the idea. No niri change.
+- kitty watcher (`on_set_user_var` ▶ `niri msg action set-window-label`):
+  in niro, not here (see the starting notes above).
 
 ## Risks
 
@@ -912,6 +916,9 @@ to change.
   text could take over the role labels play in collapsed/tabbed columns.
   Might change M4's "all labels per tab" later: the per-tab label choice is
   the `on_side` filter in `LabelStrips::render_tabs()`.
+- A generic, terminal-agnostic way for a client to identify its niri window
+  exactly (e.g. a client-provided tag shown in IPC), so bridges like the
+  kitty watcher (in niro) don't need focus correlation.
 - Tab strip segments are equal length; long text crops. Sizing tabs by their
   content would need text measurement in hit testing (cache rects from the
   last render).
