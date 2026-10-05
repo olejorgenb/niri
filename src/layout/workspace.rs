@@ -905,8 +905,13 @@ impl<W: LayoutElement> Workspace<W> {
                 let scale = self.scale.fractional_scale();
                 let border_width = label::border_width(&border, scale);
                 let labels = window.labels();
-                let insets =
-                    label::normal_insets(&self.options.layout.labels, border_width, labels, scale);
+                let insets = label::normal_insets(
+                    &self.options.layout.labels,
+                    border_width,
+                    labels,
+                    None,
+                    scale,
+                );
                 fixed += insets.horizontal();
 
                 ColumnWidth::Fixed(fixed)

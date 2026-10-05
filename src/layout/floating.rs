@@ -349,6 +349,7 @@ impl<W: LayoutElement> FloatingSpace<W> {
             &self.options.layout.labels,
             label::border_width(&border_config, self.scale),
             &rules.labels,
+            None,
             self.scale,
         )
     }
@@ -423,6 +424,7 @@ impl<W: LayoutElement> FloatingSpace<W> {
         tile.update_config(self.view_size, self.scale, self.options.clone());
         // Floating windows have no column.
         tile.column_labels.clear();
+        tile.set_tab_label_side(None);
 
         // Restore the previous floating window size, and in case the tile is fullscreen,
         // unfullscreen it.

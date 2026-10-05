@@ -668,3 +668,124 @@ fn floating_drops_column_labels() {
     check_ops_on_layout(&mut layout, settle_all());
     assert!(column_keys(&layout, 2).is_empty());
 }
+
+fn tabbed_with_tab_strip(place_within_column: bool, labels: bool) -> Layout<TestWindow> {
+    let mut options = options();
+    options.layout.labels.replace_tab_indicator = true;
+    options.layout.tab_indicator.place_within_column = place_within_column;
+    options.layout.tab_indicator.position = niri_config::TabIndicatorPosition::Top;
+    let mut layout = two_windows(options, true);
+    check_ops_on_layout(&mut layout, [Op::SetColumnDisplay(ColumnDisplay::Tabbed)]);
+    if labels {
+        check_ops_on_layout(
+            &mut layout,
+            [
+                label_op(1, LabelSide::Top, false),
+                label_op(2, LabelSide::Top, true),
+            ],
+        );
+    }
+    check_ops_on_layout(&mut layout, settle_all());
+    layout
+}
+
+#[test]
+fn tab_strip_replaces_tab_indicator() {
+    for place_within_column in [false, true] {
+        let without = tabbed_with_tab_strip(place_within_column, false);
+        let with = tabbed_with_tab_strip(place_within_column, true);
+
+        // Without labels on its side, the tab indicator shows as usual.
+        let (_, y_indicator) = tile_pos(&without, 1);
+        let indicator_extra = if place_within_column {
+            let config = niri_config::TabIndicator::default();
+            config.width + config.gap
+        } else {
+            0.
+        };
+
+        // With them, the strip takes the tab indicator's place: as thick as text, since one tab
+        // has text, and inside the column in both tab indicator modes.
+        let (_, y) = tile_pos(&with, 1);
+        assert_eq!(y, y_indicator - indicator_extra + TEXT_HEIGHT);
+        assert_eq!(tile_pos(&with, 2).1, y);
+
+        // The tiles leave those labels to the strip, so the windows keep their full size.
+        for id in [1, 2] {
+            assert_eq!(tile(&with, id).normal_insets().top, BORDER);
+            assert_eq!(
+                info(&with, id).window_size.1,
+                info(&without, id).window_size.1 + indicator_extra as i32 - TEXT_HEIGHT as i32,
+            );
+        }
+    }
+}
+
+#[test]
+fn tab_strip_leaves_other_sides_to_the_tiles() {
+    let mut layout = tabbed_with_tab_strip(true, false);
+    let (_, y) = tile_pos(&layout, 1);
+    check_ops_on_layout(&mut layout, [label_op(1, LabelSide::Bottom, true)]);
+    check_ops_on_layout(&mut layout, settle_all());
+
+    // No labels on the strip's side: no strip, the tab indicator stays.
+    assert_eq!(tile_pos(&layout, 1).1, y);
+    let insets = tile(&layout, 1).normal_insets();
+    assert_eq!(insets.top, BORDER);
+    assert_eq!(insets.bottom, BORDER + TEXT_HEIGHT);
+}
+
+#[test]
+fn untabbing_gives_labels_back_to_the_tiles() {
+    let mut layout = tabbed_with_tab_strip(false, true);
+    check_ops_on_layout(&mut layout, [Op::SetColumnDisplay(ColumnDisplay::Normal)]);
+    check_ops_on_layout(&mut layout, settle_all());
+
+    assert_eq!(tile(&layout, 1).tab_label_side(), None);
+    assert_eq!(
+        tile(&layout, 1).normal_insets().top,
+        BORDER + COLOR_ONLY_HEIGHT
+    );
+    assert_eq!(tile(&layout, 2).normal_insets().top, BORDER + TEXT_HEIGHT);
+}
+
+#[test]
+fn leaving_a_tabbed_column_gives_labels_back() {
+    let mut layout = tabbed_with_tab_strip(false, true);
+    check_ops_on_layout(
+        &mut layout,
+        [
+            Op::FocusWindow(2),
+            Op::ConsumeOrExpelWindowRight { id: None },
+        ],
+    );
+    check_ops_on_layout(&mut layout, settle_all());
+
+    assert_eq!(tile(&layout, 2).tab_label_side(), None);
+    assert_eq!(tile(&layout, 2).normal_insets().top, BORDER + TEXT_HEIGHT);
+    // The window left behind still shows its label in the strip.
+    assert_eq!(tile(&layout, 1).tab_label_side(), Some(LabelSide::Top));
+}
+
+#[test]
+fn tab_strip_click_switches_tab() {
+    let layout = tabbed_with_tab_strip(false, true);
+    let scrolling = layout.active_workspace().unwrap().scrolling();
+    let hit = |x: f64, y: f64| {
+        scrolling
+            .window_under(Point::from((x, y)))
+            .map(|(win, hit)| (*win.id(), hit))
+    };
+    let tab = HitType::Activate {
+        is_tab_indicator: true,
+    };
+
+    let (x, y) = tile_pos(&layout, 1);
+    let w = info(&layout, 1).tile_size.0;
+    let strip_y = y - TEXT_HEIGHT / 2.;
+    assert_eq!(hit(x + 1., strip_y), Some((1, tab)));
+    assert_eq!(hit(x + w / 2. - 1., strip_y), Some((1, tab)));
+    assert_eq!(hit(x + w / 2. + 1., strip_y), Some((2, tab)));
+    assert_eq!(hit(x + w - 1., strip_y), Some((2, tab)));
+    assert_eq!(hit(x + 1., y - TEXT_HEIGHT - 1.), None);
+}

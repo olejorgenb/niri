@@ -54,6 +54,24 @@ impl Insets {
     pub fn is_zero(&self) -> bool {
         *self == Self::default()
     }
+
+    pub fn side(&self, side: LabelSide) -> f64 {
+        match side {
+            LabelSide::Top => self.top,
+            LabelSide::Bottom => self.bottom,
+            LabelSide::Left => self.left,
+            LabelSide::Right => self.right,
+        }
+    }
+
+    pub fn side_mut(&mut self, side: LabelSide) -> &mut f64 {
+        match side {
+            LabelSide::Top => &mut self.top,
+            LabelSide::Bottom => &mut self.bottom,
+            LabelSide::Left => &mut self.left,
+            LabelSide::Right => &mut self.right,
+        }
+    }
 }
 
 /// Border width as tiles use it: zero when off, otherwise rounded to physical pixels.
@@ -68,9 +86,19 @@ pub fn border_width(border: &niri_config::Border, scale: f64) -> f64 {
 /// Insets of a tile in normal sizing mode: the border on all sides, plus one label strip per edge
 /// that has labels.
 ///
-/// `border_width` is zero when the border is off, and already rounded to physical pixels.
-pub fn normal_insets(config: &Labels, border_width: f64, labels: &[Label], scale: f64) -> Insets {
-    let strips = strip_insets(config, labels, scale);
+/// `border_width` is zero when the border is off, and already rounded to physical pixels. Labels
+/// on `skip_side` are left out: a tab strip shows them instead.
+pub fn normal_insets(
+    config: &Labels,
+    border_width: f64,
+    labels: &[Label],
+    skip_side: Option<LabelSide>,
+    scale: f64,
+) -> Insets {
+    let mut strips = strip_insets(config, labels, scale);
+    if let Some(side) = skip_side {
+        *strips.side_mut(side) = 0.;
+    }
     Insets {
         top: border_width + strips.top,
         right: border_width + strips.right,
@@ -136,6 +164,8 @@ niri_render_elements! {
 pub struct StripsParams<'a> {
     pub config: &'a Labels,
     pub labels: &'a [Label],
+    /// Side whose labels aren't drawn here, because a tab strip shows them.
+    pub skip_side: Option<LabelSide>,
     /// Animated tile size.
     pub tile_size: Size<f64, Logical>,
     /// Width of the visible border, zero if none.
@@ -144,6 +174,109 @@ pub struct StripsParams<'a> {
     pub window_radius: CornerRadius,
     pub is_active: bool,
     pub scale: f64,
+}
+
+/// Labels of one tab in a tab strip.
+#[derive(Debug)]
+pub struct TabLabels<'a> {
+    /// Labels of the tab's window; those on the strip's side show.
+    pub labels: &'a [Label],
+    /// Color of a tab without labels on the strip's side, as the tab indicator would draw it.
+    pub fallback: Color,
+    /// How many times the inactive-window transformation applies to the tab's colors.
+    pub dim_level: u8,
+}
+
+/// Where and how to draw a tab strip: the labels of each tab's window on one side, one equal
+/// segment per tab, in place of the tab indicator.
+#[derive(Debug)]
+pub struct TabStripParams<'a> {
+    pub config: &'a Labels,
+    pub side: LabelSide,
+    /// The whole strip.
+    pub strip: Rectangle<f64, Logical>,
+    /// Space between tabs.
+    pub gap: f64,
+    pub scale: f64,
+}
+
+/// Thickness of a tab strip along `side` for tabs with these labels, rounded to physical pixels;
+/// zero if no tab has labels on that side.
+pub fn tab_strip_thickness<'a>(
+    config: &Labels,
+    tab_labels: impl IntoIterator<Item = &'a [Label]>,
+    side: LabelSide,
+    scale: f64,
+) -> f64 {
+    let mut thickness = 0.;
+    for labels in tab_labels {
+        let mut on_side = labels.iter().filter(|label| label.side == side).peekable();
+        if on_side.peek().is_none() {
+            continue;
+        }
+        if on_side.any(has_text) {
+            thickness = config.text_height;
+            break;
+        }
+        thickness = config.color_only_height;
+    }
+    round_logical_in_physical_max1(scale, thickness)
+}
+
+/// Splits a tab strip into `count` tabs of equal length with `gap` between them. Boundaries fall
+/// on physical pixels.
+pub fn tab_rects(
+    strip: Rectangle<f64, Logical>,
+    side: LabelSide,
+    count: usize,
+    gap: f64,
+    scale: f64,
+) -> Vec<Rectangle<f64, Logical>> {
+    let vertical = matches!(side, LabelSide::Left | LabelSide::Right);
+    let (start, length) = if vertical {
+        (strip.loc.y, strip.size.h)
+    } else {
+        (strip.loc.x, strip.size.w)
+    };
+    let gap = round_logical_in_physical(scale, gap);
+    let tab_len = ((length - gap * (count as f64 - 1.)) / count as f64).max(0.);
+
+    (0..count)
+        .map(|idx| {
+            let from = start + idx as f64 * (tab_len + gap);
+            let a = if idx == 0 {
+                start
+            } else {
+                round_logical_in_physical(scale, from)
+            };
+            let b = if idx + 1 == count {
+                start + length
+            } else {
+                round_logical_in_physical(scale, from + tab_len)
+            };
+            span_rect(strip, vertical, a, b.max(a))
+        })
+        .collect()
+}
+
+/// The part of `strip` from `a` to `b` along it.
+fn span_rect(
+    strip: Rectangle<f64, Logical>,
+    vertical: bool,
+    a: f64,
+    b: f64,
+) -> Rectangle<f64, Logical> {
+    if vertical {
+        Rectangle::new(
+            Point::from((strip.loc.x, a)),
+            Size::from((strip.size.w, b - a)),
+        )
+    } else {
+        Rectangle::new(
+            Point::from((a, strip.loc.y)),
+            Size::from((b - a, strip.size.h)),
+        )
+    }
 }
 
 /// Render state of a tile's label strips.
@@ -246,7 +379,10 @@ impl LabelStrips {
         // radius, so that they meet the border's inner corners exactly.
         let inner = inner_rect(tile_size, border_width);
 
-        let strips = strip_insets(config, labels, scale);
+        let mut strips = strip_insets(config, labels, scale);
+        if let Some(side) = params.skip_side {
+            *strips.side_mut(side) = 0.;
+        }
         let mut segment_idx = 0;
         // Elements pushed first draw on top. Vertical strips go on top of the horizontal strips'
         // extension under the window, which would otherwise show next to the window.
@@ -256,53 +392,29 @@ impl LabelStrips {
             LabelSide::Top,
             LabelSide::Bottom,
         ] {
-            if side_thickness(strips, side) == 0. {
+            let thickness = strips.side(side);
+            if thickness == 0. {
                 continue;
             }
 
-            let thickness = side_thickness(strips, side);
             let orientation = TextOrientation::new(side, config.vertical_text);
-            let on_side: Vec<_> = labels.iter().filter(|l| l.side == side).collect();
-
-            // Resolve colors and text textures first: text labels need their measured length.
-            let mut items = Vec::with_capacity(on_side.len());
-            for label in on_side {
-                let color = transform_color(config, label.color, params.is_active);
-                let texture = if has_text(label) {
-                    let key = TextKey {
-                        text: label.text.clone().unwrap_or_default(),
-                        font: config.font.clone(),
-                        thickness,
-                        orientation,
-                        scale,
-                        dark_text: wants_dark_text(color),
-                    };
-                    cached_text(&mut texts, ctx.as_gles().renderer, key)
-                } else {
-                    None
-                };
-                items.push((color, texture));
-            }
-
-            let mins: Vec<f64> = items
-                .iter()
-                .map(|(_, texture)| match texture {
-                    Some(texture) if orientation.is_vertical() => texture.logical_size().h,
-                    Some(texture) => texture.logical_size().w,
-                    None => config.color_only_height * COLOR_ONLY_LENGTH_FACTOR,
-                })
-                .collect();
+            let on_side = labels.iter().filter(|l| l.side == side);
+            let transform = |color| transform_color(config, color, params.is_active);
+            let items = resolve_items(
+                config,
+                on_side,
+                transform,
+                thickness,
+                orientation,
+                scale,
+                &mut texts,
+                ctx.as_gles().renderer,
+            );
+            let mins = item_mins(config, &items, orientation);
 
             let layouts = layout_segments(params, strips, side, &mins);
             for (layout, (color, texture)) in layouts.into_iter().zip(items) {
-                if segments.len() <= segment_idx {
-                    segments.push(Segment {
-                        buffer: SolidColorBuffer::new((0., 0.), [0., 0., 0., 0.]),
-                        border: BorderRenderElement::empty(),
-                    });
-                }
-                let segment = &mut segments[segment_idx];
-                segment_idx += 1;
+                let segment = next_segment(&mut segments, &mut segment_idx);
 
                 // Text goes on top of its segment, so push it first.
                 if let Some(texture) = texture {
@@ -330,13 +442,7 @@ impl LabelStrips {
                             segment.border.clone().with_location(location + rect.loc),
                         )
                     } else {
-                        segment.buffer.update(rect.size, color);
-                        LabelRenderElement::from(SolidColorRenderElement::from_buffer(
-                            &segment.buffer,
-                            location + rect.loc,
-                            1.,
-                            Kind::Unspecified,
-                        ))
+                        solid_element(segment, rect, color, location)
                     };
                 push(elem);
             }
@@ -345,15 +451,155 @@ impl LabelStrips {
         segments.truncate(segment_idx);
         texts.retain(|text| text.used);
     }
+
+    /// Renders a tab strip at `location`, which `params.strip` is relative to.
+    pub fn render_tabs<R: NiriRenderer>(
+        &self,
+        mut ctx: RenderCtx<R>,
+        location: Point<f64, Logical>,
+        params: &TabStripParams,
+        tabs: &[TabLabels],
+        push: &mut dyn FnMut(LabelRenderElement),
+    ) {
+        let TabStripParams {
+            config,
+            side,
+            strip,
+            gap,
+            scale,
+        } = *params;
+
+        let mut segments = self.segments.borrow_mut();
+        let mut texts = self.texts.borrow_mut();
+        for text in texts.iter_mut() {
+            text.used = false;
+        }
+
+        let vertical = matches!(side, LabelSide::Left | LabelSide::Right);
+        let thickness = if vertical { strip.size.w } else { strip.size.h };
+        let orientation = TextOrientation::new(side, config.vertical_text);
+
+        let mut segment_idx = 0;
+        let rects = tab_rects(strip, side, tabs.len(), gap, scale);
+        for (tab, tab_rect) in tabs.iter().zip(rects) {
+            let transform = |mut color| {
+                for _ in 0..tab.dim_level {
+                    color = transform_color(config, color, false);
+                }
+                color
+            };
+
+            let on_side = tab.labels.iter().filter(|l| l.side == side);
+            let mut items = resolve_items(
+                config,
+                on_side,
+                transform,
+                thickness,
+                orientation,
+                scale,
+                &mut texts,
+                ctx.as_gles().renderer,
+            );
+            if items.is_empty() {
+                items.push((tab.fallback, None));
+            }
+            let mins = item_mins(config, &items, orientation);
+
+            let along = if vertical {
+                (tab_rect.loc.y, tab_rect.loc.y + tab_rect.size.h)
+            } else {
+                (tab_rect.loc.x, tab_rect.loc.x + tab_rect.size.w)
+            };
+            let spans = split_lengths(along, &mins, scale);
+            for ((a, b), (color, texture)) in spans.into_iter().zip(items) {
+                let rect = span_rect(tab_rect, vertical, a, b);
+                let segment = next_segment(&mut segments, &mut segment_idx);
+                if let Some(texture) = texture {
+                    let layout = SegmentLayout { strip: rect, rect };
+                    push_text(texture, location, &layout, orientation, scale, push);
+                }
+                push(solid_element(segment, rect, color, location));
+            }
+        }
+
+        segments.truncate(segment_idx);
+        texts.retain(|text| text.used);
+    }
 }
 
-fn side_thickness(strips: Insets, side: LabelSide) -> f64 {
-    match side {
-        LabelSide::Top => strips.top,
-        LabelSide::Bottom => strips.bottom,
-        LabelSide::Left => strips.left,
-        LabelSide::Right => strips.right,
+/// A label's resolved color, and its text texture if it has text.
+type Item = (Color, Option<TextureBuffer<GlesTexture>>);
+
+#[allow(clippy::too_many_arguments)]
+fn resolve_items<'a>(
+    config: &Labels,
+    labels: impl Iterator<Item = &'a Label>,
+    transform: impl Fn(Color) -> Color,
+    thickness: f64,
+    orientation: TextOrientation,
+    scale: f64,
+    texts: &mut Vec<CachedText>,
+    renderer: &mut GlesRenderer,
+) -> Vec<Item> {
+    labels
+        .map(|label| {
+            let color = transform(label.color);
+            let texture = if has_text(label) {
+                let key = TextKey {
+                    text: label.text.clone().unwrap_or_default(),
+                    font: config.font.clone(),
+                    thickness,
+                    orientation,
+                    scale,
+                    dark_text: wants_dark_text(color),
+                };
+                cached_text(texts, renderer, key)
+            } else {
+                None
+            };
+            (color, texture)
+        })
+        .collect()
+}
+
+/// Minimum length of each item along the strip: text labels their measured text, color-only
+/// labels a fixed block.
+fn item_mins(config: &Labels, items: &[Item], orientation: TextOrientation) -> Vec<f64> {
+    items
+        .iter()
+        .map(|(_, texture)| match texture {
+            Some(texture) if orientation.is_vertical() => texture.logical_size().h,
+            Some(texture) => texture.logical_size().w,
+            None => config.color_only_height * COLOR_ONLY_LENGTH_FACTOR,
+        })
+        .collect()
+}
+
+fn next_segment<'a>(segments: &'a mut Vec<Segment>, segment_idx: &mut usize) -> &'a mut Segment {
+    if segments.len() <= *segment_idx {
+        segments.push(Segment {
+            buffer: SolidColorBuffer::new((0., 0.), [0., 0., 0., 0.]),
+            border: BorderRenderElement::empty(),
+        });
     }
+    let segment = &mut segments[*segment_idx];
+    *segment_idx += 1;
+    segment
+}
+
+fn solid_element(
+    segment: &mut Segment,
+    rect: Rectangle<f64, Logical>,
+    color: Color,
+    location: Point<f64, Logical>,
+) -> LabelRenderElement {
+    segment.buffer.update(rect.size, color);
+    LabelRenderElement::from(SolidColorRenderElement::from_buffer(
+        &segment.buffer,
+        location + rect.loc,
+        1.,
+        Kind::Unspecified,
+    ))
 }
 
 /// The area inside the border, relative to the tile.
@@ -431,27 +677,9 @@ fn layout_segments(
         LabelSide::Right => extend(r.top_right, r.bottom_right),
     };
 
-    let length = (along.1 - along.0).max(0.);
-    let total_min: f64 = mins.iter().sum();
-    let lengths: Vec<f64> = if total_min <= length {
-        let extra = (length - total_min) / mins.len() as f64;
-        mins.iter().map(|min| min + extra).collect()
-    } else {
-        mins.iter().map(|min| min * length / total_min).collect()
-    };
-
-    let count = lengths.len();
-    let mut start = along.0;
-    let mut acc = along.0;
-    let mut rv = Vec::with_capacity(count);
-    for (idx, len) in lengths.into_iter().enumerate() {
-        acc += len;
-        // Round the boundaries rather than the lengths, so that segments meet without gaps.
-        let end = if idx + 1 == count {
-            along.1
-        } else {
-            round_logical_in_physical(scale, acc)
-        };
+    let spans = split_lengths(along, mins, scale);
+    let mut rv = Vec::with_capacity(spans.len());
+    for (start, end) in spans {
         let len = (end - start).max(0.);
         let thickness = across.1 - across.0;
 
@@ -478,6 +706,35 @@ fn layout_segments(
             }
         };
         rv.push(SegmentLayout { strip, rect });
+    }
+    rv
+}
+
+/// Splits the span `along` into one span per minimum length: each gets its minimum, and the rest
+/// is shared out equally. If even the minimums don't fit, they shrink proportionally.
+fn split_lengths(along: (f64, f64), mins: &[f64], scale: f64) -> Vec<(f64, f64)> {
+    let length = (along.1 - along.0).max(0.);
+    let total_min: f64 = mins.iter().sum();
+    let lengths: Vec<f64> = if total_min <= length {
+        let extra = (length - total_min) / mins.len() as f64;
+        mins.iter().map(|min| min + extra).collect()
+    } else {
+        mins.iter().map(|min| min * length / total_min).collect()
+    };
+
+    let count = lengths.len();
+    let mut start = along.0;
+    let mut acc = along.0;
+    let mut rv = Vec::with_capacity(count);
+    for (idx, len) in lengths.into_iter().enumerate() {
+        acc += len;
+        // Round the boundaries rather than the lengths, so that segments meet without gaps.
+        let end = if idx + 1 == count {
+            along.1
+        } else {
+            round_logical_in_physical(scale, acc)
+        };
+        rv.push((start, end.max(start)));
         start = end;
     }
     rv
@@ -728,6 +985,7 @@ mod tests {
         let params = StripsParams {
             config: &config,
             labels: &labels,
+            skip_side: None,
             tile_size: Size::from((200., 300.)),
             border_width: 4.,
             window_radius: CornerRadius {
@@ -791,6 +1049,7 @@ mod tests {
         let params = StripsParams {
             config: &config,
             labels: &labels,
+            skip_side: None,
             tile_size: Size::from((203.2, 301.6)),
             border_width: 3.2,
             window_radius: CornerRadius::default(),
@@ -863,5 +1122,45 @@ mod tests {
             inner,
             CornerRadius::default()
         ));
+    }
+
+    #[test]
+    fn tab_strip_thickness_follows_all_tabs() {
+        let config = Labels::default();
+        let colored = [label("a", LabelSide::Top, None)];
+        let text = [label("b", LabelSide::Top, Some("x"))];
+        let other_side = [label("c", LabelSide::Left, Some("x"))];
+        let thickness = |tabs: &[&[Label]]| {
+            tab_strip_thickness(&config, tabs.iter().copied(), LabelSide::Top, 1.)
+        };
+        assert_eq!(thickness(&[&[], &other_side]), 0.);
+        assert_eq!(thickness(&[&colored, &[]]), config.color_only_height);
+        assert_eq!(thickness(&[&colored, &text]), config.text_height);
+    }
+
+    #[test]
+    fn tab_rects_are_equal_and_cover_the_strip() {
+        let scale = 1.25;
+        let strip = rect(10., 4., 301.6, 20.);
+        let rects = tab_rects(strip, LabelSide::Top, 3, 2., scale);
+        assert_eq!(rects.len(), 3);
+        assert_eq!(rects[0].loc.x, 10.);
+        let last = rects[2];
+        assert!((last.loc.x + last.size.w - 311.6).abs() < 1e-9);
+        for pair in rects.windows(2) {
+            let gap = pair[1].loc.x - (pair[0].loc.x + pair[0].size.w);
+            assert!((gap - 2.4).abs() < 1e-9, "{gap}");
+            assert!((pair[0].size.w - pair[1].size.w).abs() <= 1. / scale + 1e-9);
+        }
+        for r in &rects[1..] {
+            assert_eq!(r.loc.y, 4.);
+            assert_eq!(r.size.h, 20.);
+            let px = r.loc.x * scale;
+            assert!((px - px.round()).abs() < 1e-9);
+        }
+
+        // Vertical strips split along their height.
+        let rects = tab_rects(rect(0., 0., 4., 100.), LabelSide::Left, 2, 0., 1.);
+        assert_eq!(rects, [rect(0., 0., 4., 50.), rect(0., 50., 4., 50.)]);
     }
 }

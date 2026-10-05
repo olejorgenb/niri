@@ -3,7 +3,9 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use niri_config::utils::MergeWith as _;
-use niri_config::{Color, ColumnInsertionPosition, CornerRadius, GradientInterpolation, Label};
+use niri_config::{
+    Color, ColumnInsertionPosition, CornerRadius, GradientInterpolation, Label, LabelSide,
+};
 use niri_ipc::WindowLayout;
 use smithay::backend::renderer::element::{Element, Kind};
 use smithay::backend::renderer::gles::GlesRenderer;
@@ -63,6 +65,9 @@ pub struct Tile<W: LayoutElement> {
 
     /// Whether the tile was last drawn as active; inactive labels are dimmed.
     is_active: bool,
+
+    /// Side whose labels the tile doesn't draw, because its column's tab strip shows them.
+    tab_label_side: Option<LabelSide>,
 
     /// Labels of the column that the tile was alone in, for the column it joins next.
     ///
@@ -220,6 +225,7 @@ impl<W: LayoutElement> Tile<W> {
             insets: Insets::default(),
             focus_ring: FocusRing::new(focus_ring_config),
             label_strips: LabelStrips::default(),
+            tab_label_side: None,
             column_labels: BTreeMap::new(),
             is_active: false,
             collapsed_row: CollapsedStrip::default(),
@@ -782,8 +788,24 @@ impl<W: LayoutElement> Tile<W> {
             &self.options.layout.labels,
             border_width,
             self.window.labels(),
+            self.tab_label_side,
             self.scale,
         )
+    }
+
+    /// Sets the side whose labels a tab strip shows instead of the tile. Returns whether it
+    /// changed.
+    pub fn set_tab_label_side(&mut self, side: Option<LabelSide>) -> bool {
+        if self.tab_label_side == side {
+            return false;
+        }
+        self.tab_label_side = side;
+        self.insets = self.compute_normal_insets();
+        true
+    }
+
+    pub fn tab_label_side(&self) -> Option<LabelSide> {
+        self.tab_label_side
     }
 
     /// Insets as if in normal sizing mode, regardless of the current sizing mode.
@@ -1298,6 +1320,7 @@ impl<W: LayoutElement> Tile<W> {
             let params = StripsParams {
                 config: &self.options.layout.labels,
                 labels,
+                skip_side: self.tab_label_side,
                 tile_size: self.animated_tile_size(),
                 border_width: self.visual_border_width().unwrap_or(0.),
                 window_radius: radius,
