@@ -561,3 +561,42 @@ fn floating_window_ignores_column_label() {
         true
     }));
 }
+
+#[test]
+fn column_label_activates_active_window() {
+    let mut layout = two_windows(options(), true);
+    check_ops_on_layout(
+        &mut layout,
+        [
+            column_label_op(1, LabelSide::Top, true),
+            Op::SetColumnLabel {
+                id: 1,
+                key: 1,
+                side: LabelSide::Left,
+                text: false,
+            },
+            Op::FocusWindow(1),
+        ],
+    );
+    check_ops_on_layout(&mut layout, settle_all());
+
+    let scrolling = layout.active_workspace().unwrap().scrolling();
+    let pos = |id| {
+        let (x, y) = tile_pos(&layout, id);
+        Point::<f64, Logical>::from((x, y))
+    };
+    let hit = |p| scrolling.window_under(p).map(|(win, hit)| (*win.id(), hit));
+    let activate = HitType::Activate {
+        is_tab_indicator: false,
+    };
+
+    // The top strip, above window 1.
+    let top = pos(1) + Point::from((50., -TEXT_HEIGHT / 2.));
+    assert_eq!(hit(top), Some((1, activate)));
+    // The left strip, next to window 2, still activates the column's active window.
+    let left = pos(2) + Point::from((-COLOR_ONLY_HEIGHT / 2., 50.));
+    assert_eq!(hit(left), Some((1, activate)));
+    // Outside the strips.
+    assert_eq!(hit(top - Point::from((0., TEXT_HEIGHT))), None);
+    assert_eq!(hit(left - Point::from((COLOR_ONLY_HEIGHT, 0.))), None);
+}
