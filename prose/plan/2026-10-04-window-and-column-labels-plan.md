@@ -1,7 +1,6 @@
 # Plan: labels on windows and columns
 
-Status: **M1–M4 done** on `feat/labels` (2026-10-05); M5 outlined. M4 is
-not yet checked in a nested session.
+Status: **M1–M4 done** on `feat/labels` (2026-10-05); M5 outlined.
 Written 2026-10-04 against `758168e8` (`piri-v26.04`). The user reviewed and
 agreed to every decision and trade-off below on 2026-10-04. Implements
 `prose/idea/2026-10-04-window-and-column-labels.md`; read that first for the
@@ -839,10 +838,18 @@ on insertion as a new column. `Window.column_labels` in IPC.
   the tiles to the strip at once, so tiles jump by the strip until the
   client commits its new size.
 
-**Still to check in a nested session:** clicking tabs, adding/removing a
-label on a hidden tab (the strip appears/disappears and the tiles move),
-`toggle-column-tabbed-display` back and forth, config reload toggling the
-option, `position "left"`/`"right"` with `vertical-text "rotated"`.
+**Nested session (2026-10-05), no bugs found.** Checked with two foot and
+one alacritty window in one tabbed column: the default (left, outside) tab
+indicator stays while only top labels exist; left labels on two tabs bring
+the strip (rotated text, unlabelled alacritty tab in the active border
+colour, column narrows the tiles, window offsets stay at the border);
+`focus-window` switches which segment is bright; unsetting the last left
+labels brings the tab indicator back; untab gives the labels back to the
+tiles and retab takes them again; live config edits to `position "top"`
+and toggling `replace-tab-indicator` off and on move the top labels between
+tiles and strip with the window size unchanged. Not checked by hand: mouse
+clicks on segments (no IPC for pointer input; covered by
+`tab_strip_click_switches_tab`).
 
 Original outline:
 
