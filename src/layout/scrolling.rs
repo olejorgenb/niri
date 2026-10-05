@@ -4996,7 +4996,7 @@ impl<W: LayoutElement> Column<W> {
 
         let tiles_origin = self.tiles_origin();
         let tiles_size = if tabbed {
-            self.tab_indicator_area().size
+            self.tabbed_tiles_area().size
         } else {
             let mut size = Size::<f64, Logical>::default();
             for (idx, (tile, tile_off)) in self.tiles().enumerate() {
@@ -6123,7 +6123,8 @@ impl<W: LayoutElement> Column<W> {
         zip(tiles, offsets)
     }
 
-    fn tab_indicator_area(&self) -> Rectangle<f64, Logical> {
+    /// Area of the tiles in tabbed mode.
+    fn tabbed_tiles_area(&self) -> Rectangle<f64, Logical> {
         // We'd like to use the active tile's animated size for the tab indicator, however we need
         // to be mindful of the case where the active tile is smaller than some other tile in the
         // column. The column assumes the size of the largest tile.
@@ -6149,6 +6150,19 @@ impl<W: LayoutElement> Column<W> {
         let area_size = Size::from((tile.animated_tile_size().w, max_height));
 
         Rectangle::new(self.tiles_origin(), area_size)
+    }
+
+    fn tab_indicator_area(&self) -> Rectangle<f64, Logical> {
+        let mut area = self.tabbed_tiles_area();
+
+        // Outside the column, the tab indicator goes outside the column labels too.
+        if !self.tab_indicator.config().place_within_column {
+            let insets = self.label_insets();
+            area.loc -= Point::from((insets.left, insets.top));
+            area.size += Size::from((insets.horizontal(), insets.vertical()));
+        }
+
+        area
     }
 
     pub fn start_open_animation(&mut self, id: &W::Id) -> bool {
