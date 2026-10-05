@@ -1095,6 +1095,16 @@ impl<W: LayoutElement> Workspace<W> {
         self.scrolling.move_column_to_index_of(window, index);
     }
 
+    /// Labels of the column containing `window`, if it is in the scrolling layout.
+    pub fn column_labels(&self, window: &W::Id) -> Option<&[Label]> {
+        self.scrolling.column_labels(window)
+    }
+
+    /// Calls `f` with each window in a labelled column and that column's labels.
+    pub fn with_column_labels<'a>(&'a self, f: impl FnMut(&'a W, &'a [Label])) {
+        self.scrolling.with_column_labels(f)
+    }
+
     /// Changes the labels of the column containing `window`; floating windows have none.
     pub fn update_column_labels(
         &mut self,

@@ -1,8 +1,9 @@
 use core::f64;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use niri_config::utils::MergeWith as _;
-use niri_config::{Color, ColumnInsertionPosition, CornerRadius, GradientInterpolation};
+use niri_config::{Color, ColumnInsertionPosition, CornerRadius, GradientInterpolation, Label};
 use niri_ipc::WindowLayout;
 use smithay::backend::renderer::element::{Element, Kind};
 use smithay::backend::renderer::gles::GlesRenderer;
@@ -62,6 +63,11 @@ pub struct Tile<W: LayoutElement> {
 
     /// Whether the tile was last drawn as active; inactive labels are dimmed.
     is_active: bool,
+
+    /// Labels of the column that the tile was alone in, for the column it joins next.
+    ///
+    /// A new column takes them over; joining an existing column or the floating space drops them.
+    pub(super) column_labels: BTreeMap<String, Label>,
 
     /// Title row drawn in place of the window while it is collapsed within its column.
     pub(super) collapsed_row: CollapsedStrip,
@@ -214,6 +220,7 @@ impl<W: LayoutElement> Tile<W> {
             insets: Insets::default(),
             focus_ring: FocusRing::new(focus_ring_config),
             label_strips: LabelStrips::default(),
+            column_labels: BTreeMap::new(),
             is_active: false,
             collapsed_row: CollapsedStrip::default(),
             shadow: Shadow::new(shadow_config),

@@ -421,6 +421,8 @@ impl<W: LayoutElement> FloatingSpace<W> {
 
     fn add_tile_at(&mut self, mut idx: usize, mut tile: Tile<W>, activate: bool) {
         tile.update_config(self.view_size, self.scale, self.options.clone());
+        // Floating windows have no column.
+        tile.column_labels.clear();
 
         // Restore the previous floating window size, and in case the tile is fullscreen,
         // unfullscreen it.

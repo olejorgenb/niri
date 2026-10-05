@@ -600,3 +600,71 @@ fn column_label_activates_active_window() {
     assert_eq!(hit(top - Point::from((0., TEXT_HEIGHT))), None);
     assert_eq!(hit(left - Point::from((COLOR_ONLY_HEIGHT, 0.))), None);
 }
+
+fn column_keys(layout: &Layout<TestWindow>, id: usize) -> Vec<String> {
+    layout
+        .column_labels(&id)
+        .iter()
+        .map(|label| label.key.clone())
+        .collect()
+}
+
+#[test]
+fn lone_tile_carries_column_labels_to_new_column() {
+    let mut layout = two_windows(options(), false);
+    check_ops_on_layout(&mut layout, [column_label_op(2, LabelSide::Top, true)]);
+    assert_eq!(column_keys(&layout, 2), ["key0"]);
+    assert!(column_keys(&layout, 1).is_empty());
+
+    check_ops_on_layout(&mut layout, [Op::MoveWindowToWorkspaceDown(true)]);
+    check_ops_on_layout(&mut layout, settle_all());
+    assert_eq!(column_keys(&layout, 2), ["key0"]);
+
+    check_ops_on_layout(&mut layout, [Op::MoveWindowToWorkspaceUp(true)]);
+    check_ops_on_layout(&mut layout, settle_all());
+    assert_eq!(column_keys(&layout, 2), ["key0"]);
+}
+
+#[test]
+fn joining_a_column_drops_carried_labels() {
+    let mut layout = two_windows(options(), false);
+    check_ops_on_layout(
+        &mut layout,
+        [
+            column_label_op(2, LabelSide::Top, true),
+            Op::SetColumnLabel {
+                id: 1,
+                key: 1,
+                side: LabelSide::Left,
+                text: false,
+            },
+            Op::ConsumeOrExpelWindowLeft { id: Some(2) },
+        ],
+    );
+    check_ops_on_layout(&mut layout, settle_all());
+    // Window 2 joined window 1's column, which keeps its own labels.
+    assert_eq!(column_keys(&layout, 2), ["key1"]);
+
+    // Expelling makes a new column without labels; the old column keeps its labels.
+    check_ops_on_layout(&mut layout, [Op::ConsumeOrExpelWindowRight { id: Some(2) }]);
+    check_ops_on_layout(&mut layout, settle_all());
+    assert!(column_keys(&layout, 2).is_empty());
+    assert_eq!(column_keys(&layout, 1), ["key1"]);
+}
+
+#[test]
+fn floating_drops_column_labels() {
+    let mut layout = two_windows(options(), false);
+    check_ops_on_layout(
+        &mut layout,
+        [
+            column_label_op(2, LabelSide::Top, true),
+            Op::ToggleWindowFloating { id: Some(2) },
+        ],
+    );
+    assert!(column_keys(&layout, 2).is_empty());
+
+    check_ops_on_layout(&mut layout, [Op::ToggleWindowFloating { id: Some(2) }]);
+    check_ops_on_layout(&mut layout, settle_all());
+    assert!(column_keys(&layout, 2).is_empty());
+}

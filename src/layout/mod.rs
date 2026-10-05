@@ -1877,6 +1877,20 @@ impl<W: LayoutElement> Layout<W> {
         workspace.update_column_labels(window, f)
     }
 
+    /// Labels of the column containing `window`; empty if it isn't in a column.
+    pub fn column_labels(&self, window: &W::Id) -> &[Label] {
+        self.workspaces()
+            .find_map(|(_, _, ws)| ws.column_labels(window))
+            .unwrap_or(&[])
+    }
+
+    /// Calls `f` with each window in a labelled column and that column's labels.
+    pub fn with_column_labels<'a>(&'a self, mut f: impl FnMut(&'a W, &'a [Label])) {
+        for (_, _, ws) in self.workspaces() {
+            ws.with_column_labels(&mut f);
+        }
+    }
+
     pub fn move_down(&mut self) {
         let Some(workspace) = self.active_workspace_mut() else {
             return;

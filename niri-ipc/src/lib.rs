@@ -1556,6 +1556,11 @@ pub struct Window {
     /// with the same key.
     #[serde(default)]
     pub labels: Vec<Label>,
+    /// Labels of the column containing this window, sorted by side, priority and key.
+    ///
+    /// Empty for floating windows.
+    #[serde(default)]
+    pub column_labels: Vec<Label>,
 }
 
 /// A moment in time.

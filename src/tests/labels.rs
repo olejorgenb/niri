@@ -192,3 +192,66 @@ window-rule {
     );
     assert!(keys(&mut f).is_empty());
 }
+
+#[test]
+fn set_column_label_shrinks_configure_size() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let window = f.client(id).create_window();
+    let surface = window.surface.clone();
+    window.commit();
+    f.roundtrip(id);
+    let window = f.client(id).window(&surface);
+    window.attach_new_buffer();
+    window.ack_last_and_commit();
+    f.double_roundtrip(id);
+
+    let configure = |f: &mut Fixture| {
+        let window = f.client(id).window(&surface);
+        let size = window.recent_configures().last().map(|c| c.size);
+        if size.is_some() {
+            window.ack_last_and_commit();
+        }
+        size
+    };
+    let before = configure(&mut f).unwrap();
+    f.double_roundtrip(id);
+
+    let text_height = f.niri().config.borrow().layout.labels.text_height as i32;
+
+    f.niri_state().do_action(
+        Action::SetColumnLabel {
+            id: None,
+            label: label("project", Some("sunstone")),
+        },
+        false,
+    );
+    f.double_roundtrip(id);
+    assert_eq!(configure(&mut f), Some((before.0, before.1 - text_height)));
+    f.double_roundtrip(id);
+    let mapped = f.niri().layout.focus().unwrap();
+    // A column label isn't a window label.
+    assert!(mapped.labels().is_empty());
+    let window = mapped.window.clone();
+    assert_eq!(f.niri().layout.column_labels(&window).len(), 1);
+    let mut labelled = Vec::new();
+    f.niri()
+        .layout
+        .with_column_labels(|mapped, labels| labelled.push((mapped.window.clone(), labels.len())));
+    assert_eq!(labelled, [(window.clone(), 1)]);
+
+    f.niri_state().do_action(
+        Action::UnsetColumnLabel {
+            id: None,
+            key: String::from("project"),
+        },
+        false,
+    );
+    f.double_roundtrip(id);
+    assert_eq!(configure(&mut f), Some(before));
+    assert!(f.niri().layout.column_labels(&window).is_empty());
+    let mut any = false;
+    f.niri().layout.with_column_labels(|_, _| any = true);
+    assert!(!any);
+}

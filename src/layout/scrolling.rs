@@ -1087,8 +1087,11 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         // If this is the only tile in the column, remove the whole column.
         if self.columns[column_idx].tiles.len() == 1 {
             let mut column = self.remove_column_by_idx(column_idx, anim_config);
+            let mut tile = column.tiles.remove(tile_idx);
+            // The column goes away with its only tile; its labels go along.
+            tile.column_labels = column.ipc_labels;
             return RemovedTile {
-                tile: column.tiles.remove(tile_idx),
+                tile,
                 width: column.width,
                 is_full_width: column.is_full_width,
                 is_floating: false,
@@ -1808,6 +1811,26 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         }
 
         true
+    }
+
+    /// Labels of the column containing `window`, if it is in this space.
+    pub fn column_labels(&self, window: &W::Id) -> Option<&[Label]> {
+        self.columns
+            .iter()
+            .find(|col| col.contains(window))
+            .map(Column::labels)
+    }
+
+    /// Calls `f` with each window in a labelled column and that column's labels.
+    pub fn with_column_labels<'a>(&'a self, mut f: impl FnMut(&'a W, &'a [Label])) {
+        for col in &self.columns {
+            if col.labels.is_empty() {
+                continue;
+            }
+            for tile in &col.tiles {
+                f(tile.window(), &col.labels);
+            }
+        }
     }
 
     /// Move the column containing `window` to `index` (1-based), without changing focus or
@@ -4443,7 +4466,7 @@ impl WindowHeight {
 impl<W: LayoutElement> Column<W> {
     #[allow(clippy::too_many_arguments)]
     fn new_with_tile(
-        tile: Tile<W>,
+        mut tile: Tile<W>,
         view_size: Size<f64, Logical>,
         working_area: Rectangle<f64, Logical>,
         parent_area: Rectangle<f64, Logical>,
@@ -4475,6 +4498,10 @@ impl<W: LayoutElement> Column<W> {
             .iter()
             .position(|preset| width == ColumnWidth::from(*preset));
 
+        // Take over the labels of the column the tile was alone in.
+        let ipc_labels = std::mem::take(&mut tile.column_labels);
+        let labels = label::effective_labels(&[], &ipc_labels);
+
         let mut rv = Self {
             tiles: vec![],
             data: vec![],
@@ -4486,8 +4513,8 @@ impl<W: LayoutElement> Column<W> {
             is_pending_fullscreen: false,
             display_mode,
             tab_indicator: TabIndicator::new(options.layout.tab_indicator),
-            ipc_labels: BTreeMap::new(),
-            labels: Vec::new(),
+            ipc_labels,
+            labels,
             label_strips: LabelStrips::default(),
             is_active: false,
             collapsed: false,
@@ -4829,6 +4856,8 @@ impl<W: LayoutElement> Column<W> {
         // Multi-window collapsed columns are not supported yet.
         self.collapsed = false;
         tile.update_config(self.view_size, self.scale, self.options.clone());
+        // The labels of the tile's previous column don't apply to this one.
+        tile.column_labels.clear();
 
         // Inserting a tile pushes down all tiles below it, but also in always-centering mode it
         // will affect the X position of all tiles in the column.
@@ -6207,6 +6236,10 @@ impl<W: LayoutElement> Column<W> {
                 tile.window().pending_sizing_mode()
             );
             assert_eq!(self.view_size, tile.view_size());
+            assert!(
+                tile.column_labels.is_empty(),
+                "tiles in a column mustn't carry column labels"
+            );
             tile.verify_invariants();
 
             let mut data2 = *data;

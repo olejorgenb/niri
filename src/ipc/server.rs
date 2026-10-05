@@ -540,6 +540,7 @@ fn make_ipc_window(
     mapped: &Mapped,
     workspace_id: Option<WorkspaceId>,
     layout: WindowLayout,
+    column_labels: &[niri_config::Label],
 ) -> niri_ipc::Window {
     with_toplevel_role(mapped.toplevel(), |role| niri_ipc::Window {
         id: mapped.id().get(),
@@ -553,7 +554,13 @@ fn make_ipc_window(
         layout,
         focus_timestamp: mapped.get_focus_timestamp().map(Timestamp::from),
         labels: mapped.labels().iter().map(niri_ipc::Label::from).collect(),
+        column_labels: column_labels.iter().map(niri_ipc::Label::from).collect(),
     })
+}
+
+fn labels_differ(ipc: &[niri_ipc::Label], labels: &[niri_config::Label]) -> bool {
+    ipc.len() != labels.len()
+        || zip(ipc, labels).any(|(ipc, label)| *ipc != niri_ipc::Label::from(label))
 }
 
 impl State {
@@ -725,6 +732,11 @@ impl State {
 
         let mut batch_change_layouts: Vec<(u64, WindowLayout)> = Vec::new();
 
+        let mut all_column_labels = std::collections::HashMap::new();
+        layout.with_column_labels(|mapped, labels| {
+            all_column_labels.insert(mapped.id().get(), labels);
+        });
+
         // Check for window changes.
         let mut seen = HashSet::new();
         let mut focused_id = None;
@@ -736,8 +748,9 @@ impl State {
                 focused_id = Some(id);
             }
 
+            let column_labels = all_column_labels.get(&id).copied().unwrap_or(&[]);
             let Some(ipc_win) = state.windows.get(&id) else {
-                let window = make_ipc_window(mapped, ws_id, window_layout);
+                let window = make_ipc_window(mapped, ws_id, window_layout, column_labels);
                 events.push(Event::WindowOpenedOrChanged { window });
                 return;
             };
@@ -750,12 +763,11 @@ impl State {
                 ipc_win.title != role.title || ipc_win.app_id != role.app_id
             });
 
-            changed |= ipc_win.labels.len() != mapped.labels().len()
-                || zip(&ipc_win.labels, mapped.labels())
-                    .any(|(ipc, label)| *ipc != niri_ipc::Label::from(label));
+            changed |= labels_differ(&ipc_win.labels, mapped.labels());
+            changed |= labels_differ(&ipc_win.column_labels, column_labels);
 
             if changed {
-                let window = make_ipc_window(mapped, ws_id, window_layout);
+                let window = make_ipc_window(mapped, ws_id, window_layout, column_labels);
                 events.push(Event::WindowOpenedOrChanged { window });
                 return;
             }

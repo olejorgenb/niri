@@ -743,6 +743,13 @@ fn print_window(window: &Window) {
         }
     }
 
+    if !window.column_labels.is_empty() {
+        println!("  Column labels:");
+        for label in &window.column_labels {
+            print_label(label);
+        }
+    }
+
     let WindowLayout {
         is_column_collapsed,
         is_window_collapsed,
