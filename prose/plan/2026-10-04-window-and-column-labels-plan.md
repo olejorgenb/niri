@@ -863,6 +863,25 @@ to change.
 
 ### M5: integration (outline)
 
+**Starting notes (written after M4, 2026-10-05):**
+
+- Collapsed strips: `src/layout/collapsed_column.rs`. `CollapsedStrip::render()`
+  paints a Cairo surface with a hard-coded background
+  (`cr.set_source_rgb(0.12, 0.14, 0.18)` in `render_strip()`) and white text;
+  the cache key is `(title, size, scale, focused)`, so a background colour
+  must join it. Callers in `ScrollingSpace::render()`: `col.collapsed_strip.render(..)`
+  (collapsed column, `col.tiles[0]`) and `tile.collapsed_row.render(..)`
+  (collapsed window in a column). "First label" needs a definition: suggest
+  the window's first effective label (sorted by side, priority, key), and for
+  a collapsed column the column's first label before the window's. Text
+  colour should follow `wants_dark_text()` in `label.rs` (make it
+  `pub(super)`). Unfocused dimming: probably reuse `transform_color()`.
+  Ask the user if unsure.
+- kitty watcher: see the idea doc's "Bridging from inside a terminal: kitty"
+  section. Where it lives (`scripts/` here, which currently holds only the
+  user's untracked `smoke-nested.sh`, or the niro repo) is the user's call;
+  ask before writing. Needs no niri change.
+
 - `CollapsedStrip` (collapsed column and row) uses the first label's colour
   as its background.
 - kitty watcher (`on_set_user_var` → `niri msg action set-window-label`) in
