@@ -1,6 +1,6 @@
 # Plan: labels on windows and columns
 
-Status: **M1–M4 done** on `feat/labels` (2026-10-05); M5 outlined.
+Status: **M1–M5 done** on `feat/labels` (2026-10-05). The kitty watcher goes in niro.
 Written 2026-10-04 against `758168e8` (`piri-v26.04`). The user reviewed and
 agreed to every decision and trade-off below on 2026-10-04. Implements
 `prose/idea/2026-10-04-window-and-column-labels.md`; read that first for the
@@ -861,7 +861,7 @@ that side, melded. The user isn't fully sure about this long term (see the
 tab-indicator text idea under "Open, not blocking"), so keep the choice easy
 to change.
 
-### M5: integration (outline)
+### M5: integration (done)
 
 **Starting notes (written after M4, 2026-10-05):**
 
@@ -900,7 +900,27 @@ to change.
   direction 3) is a separate idea, listed under "Open, not blocking".
 
 - `CollapsedStrip` (collapsed column and row) shows one band per label (see
-  the starting notes above).
+  the starting notes above). **Done.**
+
+**As built:**
+
+- `CollapsedStrip::render()` takes the band colors (already dimmed) and a
+  `push` callback; it pushes one `SolidColorRenderElement` per band, then the
+  cached title texture (`CollapsedStripRenderElement`, which replaced
+  `PrimaryGpuTextureRenderElement` in `ScrollingSpaceRenderElement`).
+  `band_rects()` lays the bands out: 6 px each, inset 2 px from the strip
+  edges so the focus outline stays visible, ending 2 px before the end;
+  they shrink evenly to fit a short strip. The title's room is the strip
+  minus 2 × 8 px padding minus the bands' length, which joined the cache key.
+- Callers in `ScrollingSpace::render()`: a collapsed column passes
+  `col.labels` then its window's labels, dimmed by `col.is_active`; a
+  collapsed row passes its window's labels, dimmed by the new
+  `Tile::is_active()`. `label::transform_color()` is now `pub(super)`.
+- Tests: `bands_sit_at_the_end_of_the_strip`,
+  `bands_shrink_to_fit_a_short_strip` (`collapsed_column.rs`). Headless PNG
+  checked: bands at the bottom of a collapsed column and the right end of a
+  focused and an unfocused collapsed row; a strip without labels unchanged.
+  Not yet checked in a nested session.
 - kitty watcher (`on_set_user_var` ▶ `niri msg action set-window-label`):
   in niro, not here (see the starting notes above).
 

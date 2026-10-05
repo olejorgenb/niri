@@ -540,6 +540,10 @@ Text that doesn't fit its segment is cut off at the end.
 
 Labels are hidden for fullscreen and maximized windows.
 
+Collapsed columns and windows (see [`toggle-column-collapsed`](./Configuration:-Key-Bindings.md#toggle-column-collapsed)) show each label as a 6 pixel band of its color, without text, at the end of the title strip.
+A collapsed column stacks them at the bottom, column labels first; a collapsed window puts them side by side at the right end.
+The title keeps its place and ends before the bands.
+
 The same settings apply to [column labels](./IPC.md#column-labels), which sit outside the column's windows.
 Column labels of unfocused columns are drawn like labels of unfocused windows.
 
