@@ -871,12 +871,22 @@ to change.
   the cache key is `(title, size, scale, focused)`, so a background colour
   must join it. Callers in `ScrollingSpace::render()`: `col.collapsed_strip.render(..)`
   (collapsed column, `col.tiles[0]`) and `tile.collapsed_row.render(..)`
-  (collapsed window in a column). "First label" needs a definition: suggest
-  the window's first effective label (sorted by side, priority, key), and for
-  a collapsed column the column's first label before the window's. Text
-  colour should follow `wants_dark_text()` in `label.rs` (make it
-  `pub(super)`). Unfocused dimming: probably reuse `transform_color()`.
-  Ask the user if unsure.
+  (collapsed window in a column).
+- **Design (user direction 2026-10-05; details are proposed defaults the
+  user hasn't objected to yet):** not one background colour, but a band per
+  label, so no label is lost:
+  - collapsed column (vertical strip): horizontal bands across the strip,
+    stacked from the top; collapsed row: vertical bands side by side from
+    the left end. **No text** in either.
+  - All labels: for a column, the column labels first, then the window's;
+    each group in effective order (side, priority, key).
+  - Bands 6 px thick, no gaps, at the start of the strip; the title follows
+    after them (today it starts 8 px in).
+  - Dim like unfocused labels (`transform_color()`, make it `pub(super)`);
+    the focus outline stays. No labels: the strip looks as today.
+  - Bands can be solid-colour elements pushed on top of the cached strip
+    texture (keeps the texture cache key unchanged), but the title offset
+    then depends on the band count, which must join the cache key.
 - kitty watcher: **decided 2026-10-05: not in this repo.** It goes in niro
   (the user may move it to their personal config later). niri changes must
   stay terminal-agnostic: generic capabilities that make a bridge like the
@@ -887,8 +897,8 @@ to change.
   client-provided tag in IPC, cf. `prose/idea/2026-09-25-widget-windows.md`
   direction 3) is a separate idea, listed under "Open, not blocking".
 
-- `CollapsedStrip` (collapsed column and row) uses the first label's colour
-  as its background.
+- `CollapsedStrip` (collapsed column and row) shows one band per label (see
+  the starting notes above).
 - kitty watcher (`on_set_user_var` ▶ `niri msg action set-window-label`):
   in niro, not here (see the starting notes above).
 
