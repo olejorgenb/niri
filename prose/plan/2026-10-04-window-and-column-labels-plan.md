@@ -876,17 +876,19 @@ to change.
   user hasn't objected to yet):** not one background colour, but a band per
   label, so no label is lost:
   - collapsed column (vertical strip): horizontal bands across the strip,
-    stacked from the top; collapsed row: vertical bands side by side from
-    the left end. **No text** in either.
+    stacked at the **bottom**; collapsed row: vertical bands side by side at
+    the **right** end (user: align them to the end, so the title keeps its
+    place). **No text** in either.
   - All labels: for a column, the column labels first, then the window's;
     each group in effective order (side, priority, key).
-  - Bands 6 px thick, no gaps, at the start of the strip; the title follows
-    after them (today it starts 8 px in).
+  - Bands 6 px thick, no gaps, at the end of the strip. The title starts
+    where it does today; its room shrinks by the bands, so a long title is
+    ellipsized (row) or gets fewer rows (column) before them.
   - Dim like unfocused labels (`transform_color()`, make it `pub(super)`);
     the focus outline stays. No labels: the strip looks as today.
   - Bands can be solid-colour elements pushed on top of the cached strip
-    texture (keeps the texture cache key unchanged), but the title offset
-    then depends on the band count, which must join the cache key.
+    texture, so colour changes don't re-render text. The title's room
+    depends on the total band length, which must join the texture cache key.
 - kitty watcher: **decided 2026-10-05: not in this repo.** It goes in niro
   (the user may move it to their personal config later). niri changes must
   stay terminal-agnostic: generic capabilities that make a bridge like the
