@@ -2,27 +2,46 @@
 use std::cell::RefCell;
 
 use anyhow::Result;
+use niri_config::Color;
 use pango::FontDescription;
 use pangocairo::cairo::{Context, Format, ImageSurface};
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::element::Kind;
 use smithay::backend::renderer::gles::{GlesRenderer, GlesTexture};
-use smithay::utils::{Logical, Point, Size, Transform};
+use smithay::utils::{Logical, Point, Rectangle, Size, Transform};
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::niri_render_elements;
 use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
+use crate::render_helpers::solid_color::{SolidColorBuffer, SolidColorRenderElement};
 use crate::render_helpers::texture::{TextureBuffer, TextureRenderElement};
+use crate::utils::round_logical_in_physical;
 
 /// Width of a collapsed column's vertical strip.
 pub(super) const COLLAPSED_WIDTH: f64 = 32.;
 /// Height of a collapsed window's horizontal row within its column.
 pub(super) const COLLAPSED_HEIGHT: f64 = 32.;
 
+/// Thickness of a label's band on a collapsed strip.
+const BAND_THICKNESS: f64 = 6.;
+/// Space between the bands and the strip edges, where the focus outline goes.
+const BAND_INSET: f64 = 2.;
+/// Space between the title and the strip edges.
+const TITLE_PADDING: f64 = 8.;
+
+niri_render_elements! {
+    CollapsedStripRenderElement => {
+        Title = PrimaryGpuTextureRenderElement,
+        Band = SolidColorRenderElement,
+    }
+}
+
 /// Title strip with a cached texture: vertical for a collapsed column, horizontal for a collapsed
 /// window within a column.
 #[derive(Debug, Default)]
 pub(super) struct CollapsedStrip {
     cache: RefCell<Option<CachedStrip>>,
+    bands: RefCell<Vec<SolidColorBuffer>>,
 }
 
 #[derive(Debug)]
@@ -31,11 +50,17 @@ struct CachedStrip {
     size: Size<f64, Logical>,
     scale: f64,
     focused: bool,
+    /// Length of the strip's end taken by bands, which the title leaves free.
+    bands_length: f64,
     texture: TextureBuffer<GlesTexture>,
 }
 
 impl CollapsedStrip {
     /// Renders a strip of `size`; titles run vertically when it is taller than wide.
+    ///
+    /// `band_colors` are the labels' colors, one band each at the end of the strip: stacked at the
+    /// bottom of a vertical strip, side by side at the right end of a horizontal one.
+    #[allow(clippy::too_many_arguments)]
     pub fn render(
         &self,
         renderer: &mut GlesRenderer,
@@ -44,35 +69,109 @@ impl CollapsedStrip {
         scale: f64,
         focused: bool,
         title: &str,
-    ) -> Option<PrimaryGpuTextureRenderElement> {
+        band_colors: &[Color],
+        push: &mut dyn FnMut(CollapsedStripRenderElement),
+    ) {
+        let rects = band_rects(size, band_colors.len(), scale);
+        let bands_length = rects.first().map_or(0., |first| {
+            if is_vertical(size) {
+                size.h - first.loc.y
+            } else {
+                size.w - first.loc.x
+            }
+        });
+
+        // Bands go on top of the title texture, so push them first.
+        let mut bands = self.bands.borrow_mut();
+        bands.resize_with(rects.len(), || {
+            SolidColorBuffer::new((0., 0.), [0., 0., 0., 0.])
+        });
+        for ((buffer, rect), color) in bands.iter_mut().zip(&rects).zip(band_colors) {
+            buffer.update(rect.size, *color);
+            push(CollapsedStripRenderElement::from(
+                SolidColorRenderElement::from_buffer(
+                    buffer,
+                    location + rect.loc,
+                    1.,
+                    Kind::Unspecified,
+                ),
+            ));
+        }
+
         let mut cache = self.cache.borrow_mut();
         if !cache.as_ref().is_some_and(|cached| {
             cached.title == title
                 && cached.size == size
                 && cached.scale == scale
                 && cached.focused == focused
+                && cached.bands_length == bands_length
         }) {
-            let texture = render_strip(renderer, title, size, scale, focused).ok()?;
+            let Ok(texture) = render_strip(renderer, title, size, scale, focused, bands_length)
+            else {
+                *cache = None;
+                return;
+            };
             *cache = Some(CachedStrip {
                 title: title.to_owned(),
                 size,
                 scale,
                 focused,
+                bands_length,
                 texture,
             });
         }
-        let texture = cache.as_ref()?.texture.clone();
-        Some(PrimaryGpuTextureRenderElement(
-            TextureRenderElement::from_texture_buffer(
-                texture,
+        let Some(cached) = cache.as_ref() else {
+            return;
+        };
+        push(CollapsedStripRenderElement::from(
+            PrimaryGpuTextureRenderElement(TextureRenderElement::from_texture_buffer(
+                cached.texture.clone(),
                 location,
                 1.,
                 None,
                 None,
                 Kind::Unspecified,
-            ),
-        ))
+            )),
+        ));
     }
+}
+
+/// Whether the strip is vertical: a collapsed column rather than a collapsed window.
+fn is_vertical(size: Size<f64, Logical>) -> bool {
+    size.h > size.w
+}
+
+/// Areas of `count` bands at the end of a strip of `size`, relative to the strip, in order along
+/// it. Bands shrink to fit a short strip. Boundaries fall on physical pixels.
+fn band_rects(size: Size<f64, Logical>, count: usize, scale: f64) -> Vec<Rectangle<f64, Logical>> {
+    if count == 0 {
+        return Vec::new();
+    }
+
+    let vertical = is_vertical(size);
+    let (length, thickness) = if vertical {
+        (size.h, size.w)
+    } else {
+        (size.w, size.h)
+    };
+    let end = length - BAND_INSET;
+    let total = (count as f64 * BAND_THICKNESS)
+        .min(end - BAND_INSET)
+        .max(0.);
+    let band = total / count as f64;
+    let cross = (thickness - BAND_INSET * 2.).max(0.);
+
+    (0..count)
+        .map(|idx| {
+            let a = round_logical_in_physical(scale, end - total + idx as f64 * band);
+            let b = round_logical_in_physical(scale, end - total + (idx + 1) as f64 * band);
+            if vertical {
+                Rectangle::new(Point::from((BAND_INSET, a)), Size::from((cross, b - a)))
+            } else {
+                Rectangle::new(Point::from((a, BAND_INSET)), Size::from((b - a, cross)))
+            }
+        })
+        .collect()
 }
 
 pub(super) fn visible_graphemes(title: &str) -> impl Iterator<Item = &str> {
@@ -101,6 +200,7 @@ fn render_strip(
     size: Size<f64, Logical>,
     scale: f64,
     focused: bool,
+    bands_length: f64,
 ) -> Result<TextureBuffer<GlesTexture>> {
     let width_px = (size.w * scale).round().clamp(1., 16383.) as i32;
     let height_px = (size.h * scale).round().clamp(1., 16383.) as i32;
@@ -122,21 +222,27 @@ fn render_strip(
     layout.set_font_description(Some(&font));
     layout.set_single_paragraph_mode(true);
     cr.set_source_rgb(0.95, 0.95, 0.95);
-    if size.h > size.w {
-        let capacity = ((size.h - 16.).max(0.) / 20.).floor() as usize;
+    // The title starts where it would without bands, and ends before them.
+    if is_vertical(size) {
+        let room = size.h - TITLE_PADDING * 2. - bands_length;
+        let capacity = (room.max(0.) / 20.).floor() as usize;
         for (idx, row) in title_rows(title, capacity).iter().enumerate() {
             layout.set_text(row);
             let (w, _) = layout.pixel_size();
-            cr.move_to((size.w - f64::from(w)) / 2., 8. + idx as f64 * 20.);
+            cr.move_to(
+                (size.w - f64::from(w)) / 2.,
+                TITLE_PADDING + idx as f64 * 20.,
+            );
             pangocairo::functions::show_layout(&cr, &layout);
         }
     } else {
         let text: String = visible_graphemes(title).take(1000).collect();
         layout.set_text(&text);
-        layout.set_width(((size.w - 16.).max(0.) * f64::from(pango::SCALE)) as i32);
+        let room = size.w - TITLE_PADDING * 2. - bands_length;
+        layout.set_width((room.max(0.) * f64::from(pango::SCALE)) as i32);
         layout.set_ellipsize(pango::EllipsizeMode::End);
         let (_, h) = layout.pixel_size();
-        cr.move_to(8., (size.h - f64::from(h)) / 2.);
+        cr.move_to(TITLE_PADDING, (size.h - f64::from(h)) / 2.);
         pangocairo::functions::show_layout(&cr, &layout);
     }
     drop(layout);
@@ -156,7 +262,35 @@ fn render_strip(
 
 #[cfg(test)]
 mod tests {
-    use super::title_rows;
+    use super::*;
+
+    #[test]
+    fn bands_sit_at_the_end_of_the_strip() {
+        // Collapsed column: horizontal bands stacked at the bottom.
+        let rects = band_rects(Size::from((32., 400.)), 3, 1.);
+        let ys: Vec<_> = rects.iter().map(|r| (r.loc.y, r.size.h)).collect();
+        assert_eq!(ys, [(380., 6.), (386., 6.), (392., 6.)]);
+        assert!(rects.iter().all(|r| r.loc.x == 2. && r.size.w == 28.));
+
+        // Collapsed window: vertical bands side by side at the right end.
+        let rects = band_rects(Size::from((300., 32.)), 2, 1.);
+        let xs: Vec<_> = rects.iter().map(|r| (r.loc.x, r.size.w)).collect();
+        assert_eq!(xs, [(286., 6.), (292., 6.)]);
+        assert!(rects.iter().all(|r| r.loc.y == 2. && r.size.h == 28.));
+
+        assert!(band_rects(Size::from((300., 32.)), 0, 1.).is_empty());
+    }
+
+    #[test]
+    fn bands_shrink_to_fit_a_short_strip() {
+        let rects = band_rects(Size::from((24., 20.)), 4, 1.);
+        assert_eq!(rects.first().unwrap().loc.x, 2.);
+        assert_eq!(
+            rects.last().unwrap().loc.x + rects.last().unwrap().size.w,
+            22.
+        );
+        assert!(rects.iter().all(|r| r.size.w >= 0.));
+    }
 
     #[test]
     fn stacked_title_preserves_graphemes_and_truncates() {

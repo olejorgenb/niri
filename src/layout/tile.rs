@@ -808,6 +808,11 @@ impl<W: LayoutElement> Tile<W> {
         self.tab_label_side
     }
 
+    /// Whether the tile was active at the last `update_render_elements()`.
+    pub fn is_active(&self) -> bool {
+        self.is_active
+    }
+
     /// Insets as if in normal sizing mode, regardless of the current sizing mode.
     pub fn normal_insets(&self) -> Insets {
         self.insets

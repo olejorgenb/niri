@@ -932,7 +932,7 @@ fn render_text(renderer: &mut GlesRenderer, key: &TextKey) -> Result<TextureBuff
 }
 
 /// Applies the inactive-window transformation: desaturate, then dim towards black.
-fn transform_color(config: &Labels, color: Color, is_active: bool) -> Color {
+pub(super) fn transform_color(config: &Labels, color: Color, is_active: bool) -> Color {
     if is_active {
         return color;
     }

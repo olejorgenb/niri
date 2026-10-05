@@ -15,9 +15,12 @@ use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::utils::{Logical, Point, Rectangle, Scale, Serial, Size};
 
 use super::closing_window::{ClosingWindow, ClosingWindowRenderElement};
-use super::collapsed_column::{CollapsedStrip, COLLAPSED_HEIGHT, COLLAPSED_WIDTH};
+use super::collapsed_column::{
+    CollapsedStrip, CollapsedStripRenderElement, COLLAPSED_HEIGHT, COLLAPSED_WIDTH,
+};
 use super::label::{
-    self, Insets, LabelRenderElement, LabelStrips, StripsParams, TabLabels, TabStripParams,
+    self, transform_color, Insets, LabelRenderElement, LabelStrips, StripsParams, TabLabels,
+    TabStripParams,
 };
 use super::monitor::InsertPosition;
 use super::tab_indicator::{TabIndicator, TabIndicatorRenderElement, TabInfo};
@@ -28,7 +31,6 @@ use crate::animation::{Animation, Clock};
 use crate::input::swipe_tracker::SwipeTracker;
 use crate::layout::SizingMode;
 use crate::niri_render_elements;
-use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
 use crate::render_helpers::renderer::NiriRenderer;
 use crate::render_helpers::xray::XrayPos;
 use crate::render_helpers::RenderCtx;
@@ -108,7 +110,7 @@ niri_render_elements! {
         Tile = TileRenderElement<R>,
         ClosingWindow = ClosingWindowRenderElement,
         TabIndicator = TabIndicatorRenderElement,
-        Collapsed = PrimaryGpuTextureRenderElement,
+        Collapsed = CollapsedStripRenderElement,
         Label = LabelRenderElement,
     }
 }
@@ -3382,16 +3384,23 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                     win.title()
                 };
                 let size = Size::from((COLLAPSED_WIDTH, col.collapsed_height()));
-                if let Some(elem) = col.collapsed_strip.render(
+                let config = &self.options.layout.labels;
+                let bands: Vec<_> = col
+                    .labels
+                    .iter()
+                    .chain(win.labels())
+                    .map(|label| transform_color(config, label.color, col.is_active))
+                    .collect();
+                col.collapsed_strip.render(
                     ctx.as_gles().renderer,
                     pos,
                     size,
                     self.scale,
                     focus_ring && first,
                     &title,
-                ) {
-                    push(elem.into());
-                }
+                    &bands,
+                    &mut |elem| push(elem.into()),
+                );
                 first = false;
                 continue;
             }
@@ -3481,16 +3490,22 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                     } else {
                         win.title()
                     };
-                    if let Some(elem) = tile.collapsed_row.render(
+                    let config = &self.options.layout.labels;
+                    let bands: Vec<_> = win
+                        .labels()
+                        .iter()
+                        .map(|label| transform_color(config, label.color, tile.is_active()))
+                        .collect();
+                    tile.collapsed_row.render(
                         ctx.as_gles().renderer,
                         tile_pos,
                         col.collapsed_row_size(),
                         self.scale,
                         focus_ring,
                         &title,
-                    ) {
-                        push(elem.into());
-                    }
+                        &bands,
+                        &mut |elem| push(elem.into()),
+                    );
                     continue;
                 }
 
