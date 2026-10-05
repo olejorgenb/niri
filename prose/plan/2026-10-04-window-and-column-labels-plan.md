@@ -647,8 +647,47 @@ deviations from the steps below and things M3 should know:
   ignores it; the next frame re-renders the text.
 - Checked with the headless PNG scratch test (now with all four edges, a
   rounded window and both `vertical-text` modes) and unit tests on
-  `layout_segments()`/`touches_rounded_corner()`. Not yet checked in a
-  nested session.
+  `layout_segments()`/`touches_rounded_corner()`. Then checked in a nested
+  session, see below.
+
+**Lessons from M2 (nested session, 2026-10-05).** Everything behaved; no
+bugs found. Checked: labels on all four edges of a rounded foot window,
+live switch to `vertical-text "rotated"` by editing the config, rule labels
+appearing and disappearing with the title, stacking with an unlabelled
+window, `set-window-height` (window height fixed, tile grows), tabbed
+display (switching, adding a label to the active tab, untabbing),
+fullscreen and `maximize-window-to-edges` (labels hidden, restored after),
+`maximize-column` (labels stay), floating (content stays still when a top
+label is added), floating ▶ tiled, `move-column-left`.
+
+- **User expectation for M4:** in tabbed mode the user expected the labels
+  of *all* tabs, including hidden ones, to be visible. Today only the active
+  tab's own labels show. This is exactly M4; the "all labels or first
+  only" question is still open and goes to the user before starting M4.
+- *Driving the nested session:*
+  - The config passed with `-c` is live-reloaded, so editing
+    `scratchpad/nested.kdl` is the quickest way to test config options and
+    window rules.
+  - `foot -T <title>` is overwritten by the shell prompt. For a
+    title-matching rule, spawn
+    `niri msg action spawn -- foot sh -c 'printf "\033]0;prod-x\007"; sleep 4; printf "\033]0;dev\007"; sleep 100000'`,
+    which also tests a title change.
+  - `screenshot-screen --path` needs an absolute path; write into the
+    scratchpad, not `$PWD/..`.
+  - A small `niri msg --json windows | python3 -c ...` printer of
+    `id, pos_in_scrolling_layout, tile_size, window_size,
+    window_offset_in_tile` made every check a one-liner. Sizes: foot snaps
+    the window to whole text rows, so its tile can be a few px off the
+    request (in tabbed mode two tabs differed by 8 px); alacritty is exact
+    (it showed the strip arithmetic precisely, e.g. 1318 ▶ 1298 for a new
+    20 px strip).
+  - `focus-window --id N; consume-or-expel-window-left` in one command
+    sequence didn't always consume; check positions afterwards.
+- *Headless scratch test:* KDL rejected an inline
+  `layout { labels { .. } }` appended on one line ("expected `;`"); splice
+  options into the existing `layout` block instead. The scratch test now
+  takes `VTEXT` and `SCRATCH_PNG` env vars and renders three windows
+  (all four edges, rounded; stacked left labels; long cropped labels).
 
 
 **2.1** Window-rule `label` children, `ResolvedWindowRules.labels`, merge by
