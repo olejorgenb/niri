@@ -892,6 +892,7 @@ mod tests {
                     font "monospace 10"
                     inactive-dim 0.5
                     vertical-text "rotated"
+                    replace-tab-indicator
                 }
             }
 
@@ -1504,6 +1505,7 @@ mod tests {
                     inactive_dim: 0.5,
                     inactive_desaturate: 0.4,
                     vertical_text: Rotated,
+                    replace_tab_indicator: true,
                 },
                 preset_column_widths: [
                     Proportion(

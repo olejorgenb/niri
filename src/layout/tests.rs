@@ -4113,10 +4113,12 @@ prop_compose! {
     fn arbitrary_labels()(
         text_height in prop::option::of(arbitrary_spacing().prop_map(FloatOrInt)),
         color_only_height in prop::option::of(arbitrary_spacing().prop_map(FloatOrInt)),
+        replace_tab_indicator in prop::option::of(any::<bool>().prop_map(Flag)),
     ) -> niri_config::LabelsPart {
         niri_config::LabelsPart {
             text_height,
             color_only_height,
+            replace_tab_indicator,
             ..Default::default()
         }
     }

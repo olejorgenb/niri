@@ -1,5 +1,5 @@
 use crate::appearance::Color;
-use crate::utils::MergeWith;
+use crate::utils::{Flag, MergeWith};
 use crate::FloatOrInt;
 
 /// Edge of a window or column that a label is drawn along.
@@ -83,6 +83,8 @@ pub struct Labels {
     pub inactive_desaturate: f64,
     /// How to draw text on left and right labels.
     pub vertical_text: VerticalText,
+    /// Whether tabbed columns show their windows' labels in place of the tab indicator.
+    pub replace_tab_indicator: bool,
 }
 
 /// How to draw text along a vertical (left or right) edge.
@@ -104,6 +106,7 @@ impl Default for Labels {
             inactive_dim: 0.25,
             inactive_desaturate: 0.4,
             vertical_text: VerticalText::default(),
+            replace_tab_indicator: false,
         }
     }
 }
@@ -116,6 +119,7 @@ impl MergeWith<LabelsPart> for Labels {
             color_only_height,
             inactive_dim,
             inactive_desaturate,
+            replace_tab_indicator,
         );
 
         merge_clone!((self, part), font, vertical_text);
@@ -136,4 +140,6 @@ pub struct LabelsPart {
     pub inactive_desaturate: Option<FloatOrInt<0, 1>>,
     #[knuffel(child, unwrap(argument))]
     pub vertical_text: Option<VerticalText>,
+    #[knuffel(child)]
+    pub replace_tab_indicator: Option<Flag>,
 }
