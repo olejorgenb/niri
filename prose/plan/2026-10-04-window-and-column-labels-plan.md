@@ -1,7 +1,7 @@
 # Plan: labels on windows and columns
 
-Status: **M1 and M2 done** on `feat/labels` (2026-10-05); M3 ready for
-implementation, M4–M5 outlined.
+Status: **M1, M2 and M3 done** on `feat/labels` (2026-10-05); M4–M5
+outlined (M4 needs the user's answer to its open question first).
 Written 2026-10-04 against `758168e8` (`piri-v26.04`). The user reviewed and
 agreed to every decision and trade-off below on 2026-10-04. Implements
 `prose/idea/2026-10-04-window-and-column-labels.md`; read that first for the
@@ -700,7 +700,59 @@ updates the label.
 with `rotated` (Cairo rotation).
 **2.3** Docs: `Configuration:-Window-Rules.md`.
 
-### M3: column labels
+### M3: column labels — done
+
+**As built** (2026-10-05, commits `64e75169`, `2e1082a9`, `0fbbaf8b` and the
+docs commit after them, on `feat/labels`), deviations and things M4 should know:
+
+- `Column` has `ipc_labels: BTreeMap` plus the effective `labels: Vec`
+  (`effective_labels(&[], ..)`; columns have no rules). `label_insets()` gives
+  the strip thicknesses (zero while collapsed), `extra_size()` adds them, and
+  `tiles_origin()` adds `(left, top)` before the tab indicator's offset.
+  `width()` adds them in normal sizing mode. `update_tile_sizes_with_transaction()`
+  now subtracts `extra_size.h` from `height_left` unconditionally (in tabbed
+  mode every height is already fixed, so it only matters for normal columns).
+- Changing labels goes through `Layout::update_column_labels(window, f)` ▶
+  `Workspace` ▶ `ScrollingSpace` ▶ `Column::update_labels()`, which animates
+  the tiles from the old origin and requests new sizes. `ScrollingSpace`
+  moves the other columns when the column width changes (fixed-width columns
+  with a left/right label) and re-fits the view for the active column. The
+  floating space is simply not searched, so floating windows are ignored.
+- **No gap** between a column strip and the tiles: the strip touches the
+  tile's outer border edge. Strips are square (`border_width` 0, radius 0 in
+  `StripsParams`); `LabelStrips` was reused unchanged.
+- `Column::label_area()` is the rect the strips surround, including them:
+  `tiles_origin` minus the tab offset and the top/left strips; size from the
+  *animated* tile sizes and render offsets (normal) or `tab_indicator_area()`
+  (tabbed), plus the tab indicator extra size and the strips. It's `None`
+  while collapsed, fullscreen or maximized. Drawn in `ScrollingSpace::render()`
+  right after the tab indicator (`ScrollingSpaceRenderElement::Label`), with
+  `Column::is_active` stored by `update_render_elements()` for dimming.
+- Hit testing: inside `label_area()` but outside its inner rect ▶ the
+  column's active window, `Activate { is_tab_indicator: false }`.
+- **Carrying labels (3.3) deviates:** instead of a `RemovedTile` field, the
+  labels ride on `Tile::column_labels`. `remove_tile_by_idx()` sets it when
+  the column goes away with its only tile; `Column::new_with_tile()` takes it;
+  `Column::add_tile_at()` and `FloatingSpace::add_tile_at()` clear it. That
+  covers interactive moves, workspace/monitor moves and swaps without touching
+  the ~15 `add_tile()` call sites. `Column::verify_invariants()` asserts that
+  tiles inside a column carry nothing, and that the effective labels are
+  current.
+- IPC: `Window.column_labels` (`#[serde(default)]`), filled through
+  `Layout::column_labels(window)` (linear search per window, fine for IPC
+  refresh); `niri msg windows` prints `  Column labels:`.
+- Tests: `src/layout/tests/labels.rs` (shift, bottom, proportional vs. fixed
+  width, tab indicator, collapse, fullscreen, floating, hit test, carrying) and
+  `src/tests/labels.rs::set_column_label_shrinks_configure_size`. Layout-test
+  windows open with the width they pick, so their columns are *fixed* width;
+  use `Op::SetColumnWidth(SizeChange::SetProportion(50.))` to test the
+  proportional case. IPC `tile_pos_in_workspace_view` is `None` for tiled
+  windows; use `tiles_with_render_positions()` for positions.
+- Rendering checked with a headless PNG scratch test (four columns: window
+  plus column label, left/right, a stacked column with all four edges, a
+  tabbed column with the tab indicator inside the column label). Not yet
+  tried in a nested session.
+
 
 **3.1** `Column.labels: BTreeMap<String, Label>`; `SetColumnLabel` and
 `UnsetColumnLabel` (IPC and config mirrors, dispatched through

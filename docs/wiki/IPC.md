@@ -95,6 +95,29 @@ Labels belong to the window: they move with it and survive config reloads.
 Labels can also come from the [`label` window rule](./Configuration:-Window-Rules.md#label).
 A label set over IPC overrides a rule label with the same key, and unsetting it brings the rule label back.
 
+#### Column Labels
+
+Columns can carry labels too, with the same options.
+A column label spans the whole column, outside its windows, their borders and the tab indicator:
+
+```sh
+# Label the column of window 42 with a blue "sunstone" strip along the top.
+niri msg action set-column-label --id 42 --key project --color "#2e70c8" sunstone
+
+niri msg action unset-column-label --id 42 --key project
+```
+
+`--id` takes any window in the column; without it, the actions apply to the focused window's column.
+Floating windows have no column, so the actions do nothing for them.
+
+Column labels take space from the column's windows: a top or bottom label makes them shorter, and a left or right label narrows them (or widens a column with a fixed width).
+They are hidden while the column is fullscreen, maximized or collapsed.
+Clicking a column label focuses the column.
+
+Column labels belong to the column and move with it.
+A window that leaves the column alone (for example, moved to another workspace) takes the column's labels to its new column; a window that leaves a column with other windows in it, or that joins an existing column, doesn't.
+`niri msg windows` and the `column_labels` field of windows in the event stream show the labels of each window's column.
+
 ### Backwards Compatibility
 
 The JSON output *should* remain stable, as in:

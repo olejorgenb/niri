@@ -539,6 +539,9 @@ Text that doesn't fit its segment is cut off at the end.
 
 Labels are hidden for fullscreen and maximized windows.
 
+The same settings apply to [column labels](./IPC.md#column-labels), which sit outside the column's windows.
+Column labels of unfocused columns are drawn like labels of unfocused windows.
+
 ```kdl
 layout {
     labels {
