@@ -920,7 +920,10 @@ to change.
   `bands_shrink_to_fit_a_short_strip` (`collapsed_column.rs`). Headless PNG
   checked: bands at the bottom of a collapsed column and the right end of a
   focused and an unfocused collapsed row; a strip without labels unchanged.
-  Not yet checked in a nested session.
+- Nested session (2026-10-05): a collapsed column with a column label and two
+  window labels shows three dimmed bands at the bottom; a focused collapsed
+  row shows bright bands at the right end inside the focus outline. Setting,
+  recoloring and unsetting labels over IPC update the bands live.
 - kitty watcher (`on_set_user_var` ▶ `niri msg action set-window-label`):
   in niro, not here (see the starting notes above).
 
