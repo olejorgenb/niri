@@ -14,6 +14,8 @@ use smithay::input::keyboard::keysyms::KEY_NoSymbol;
 use smithay::input::keyboard::xkb::{keysym_from_name, KEYSYM_CASE_INSENSITIVE, KEYSYM_NO_FLAGS};
 use smithay::input::keyboard::Keysym;
 
+use crate::appearance::Color;
+use crate::label::Label;
 use crate::recent_windows::{MruDirection, MruFilter, MruScope};
 use crate::utils::{expect_only_children, MergeWith};
 
@@ -386,6 +388,26 @@ pub enum Action {
     #[knuffel(skip)]
     UnsetWindowUrgent(u64),
     #[knuffel(skip)]
+    SetWindowLabel {
+        id: Option<u64>,
+        label: Label,
+    },
+    #[knuffel(skip)]
+    UnsetWindowLabel {
+        id: Option<u64>,
+        key: String,
+    },
+    #[knuffel(skip)]
+    SetColumnLabel {
+        id: Option<u64>,
+        label: Label,
+    },
+    #[knuffel(skip)]
+    UnsetColumnLabel {
+        id: Option<u64>,
+        key: String,
+    },
+    #[knuffel(skip)]
     LoadConfigFile(#[knuffel(argument)] Option<String>),
     #[knuffel(skip)]
     MruAdvance {
@@ -733,6 +755,44 @@ impl From<niri_ipc::Action> for Action {
             niri_ipc::Action::ToggleWindowUrgent { id } => Self::ToggleWindowUrgent(id),
             niri_ipc::Action::SetWindowUrgent { id } => Self::SetWindowUrgent(id),
             niri_ipc::Action::UnsetWindowUrgent { id } => Self::UnsetWindowUrgent(id),
+            niri_ipc::Action::SetWindowLabel {
+                id,
+                key,
+                side,
+                color,
+                priority,
+                text,
+            } => Self::SetWindowLabel {
+                id,
+                label: Label {
+                    key,
+                    side: side.into(),
+                    // validate_action() on the IPC server rejects unparsable colors.
+                    color: Color::from_str(&color).unwrap_or_default(),
+                    text,
+                    priority,
+                },
+            },
+            niri_ipc::Action::UnsetWindowLabel { id, key } => Self::UnsetWindowLabel { id, key },
+            niri_ipc::Action::SetColumnLabel {
+                id,
+                key,
+                side,
+                color,
+                priority,
+                text,
+            } => Self::SetColumnLabel {
+                id,
+                label: Label {
+                    key,
+                    side: side.into(),
+                    // validate_action() on the IPC server rejects unparsable colors.
+                    color: Color::from_str(&color).unwrap_or_default(),
+                    text,
+                    priority,
+                },
+            },
+            niri_ipc::Action::UnsetColumnLabel { id, key } => Self::UnsetColumnLabel { id, key },
             niri_ipc::Action::LoadConfigFile { path } => Self::LoadConfigFile(path),
         }
     }

@@ -59,6 +59,65 @@ $ env NIRI_SOCKET=./temp.sock niri msg action focus-workspace 2
 
 You can find all available requests and response types in the [niri-ipc sub-crate documentation](https://niri-wm.github.io/niri/niri_ipc/).
 
+### Window Labels
+
+Labels are colored strips, optionally with text, that niri draws along an edge of a window.
+They work the same for every application and don't depend on its theme, so they make good glanceable identity markers: which terminal is the production shell, which window belongs to which project.
+
+Labels are set and cleared by key, so several independent tools can label the same window without overwriting each other:
+
+```sh
+# Label window 42 with a red "prod" strip along the top.
+niri msg action set-window-label --id 42 --key ssh --color red prod
+
+# Add a color-only strip along the bottom of the focused window.
+niri msg action set-window-label --key project --side bottom --color "#2e70c8"
+
+# Remove the "ssh" label again.
+niri msg action unset-window-label --id 42 --key ssh
+```
+
+Without `--id`, the actions apply to the focused window.
+`--side` is `top` (the default), `bottom`, `left` or `right`.
+`--color` takes the same color syntax as the config, for example `red` or `#ff000080`.
+Setting a label with an existing key replaces it.
+
+Labels on the same edge meld into one strip, ordered by `--priority` (ascending, default 0), then by key.
+Labels with text take the width of their text, labels without text a small block, and the rest of the edge is shared out equally.
+
+Labels take space from the window, so adding a label to a tiled window asks it to shrink, and the tile keeps its size.
+A floating window keeps its size, and its tile grows outward.
+See the [`labels` layout section](./Configuration:-Layout.md#labels) for strip thickness, font and the look of unfocused windows.
+
+Labels belong to the window: they move with it and survive config reloads.
+`niri msg windows` and the `labels` field of windows in the event stream show the labels of each window, including those from window rules.
+
+Labels can also come from the [`label` window rule](./Configuration:-Window-Rules.md#label).
+A label set over IPC overrides a rule label with the same key, and unsetting it brings the rule label back.
+
+#### Column Labels
+
+Columns can carry labels too, with the same options.
+A column label spans the whole column, outside its windows, their borders and the tab indicator:
+
+```sh
+# Label the column of window 42 with a blue "sunstone" strip along the top.
+niri msg action set-column-label --id 42 --key project --color "#2e70c8" sunstone
+
+niri msg action unset-column-label --id 42 --key project
+```
+
+`--id` takes any window in the column; without it, the actions apply to the focused window's column.
+Floating windows have no column, so the actions do nothing for them.
+
+Column labels take space from the column's windows: a top or bottom label makes them shorter, and a left or right label narrows them (or widens a column with a fixed width).
+They are hidden while the column is fullscreen, maximized or collapsed.
+Clicking a column label focuses the column.
+
+Column labels belong to the column and move with it.
+A window that leaves the column alone (for example, moved to another workspace) takes the column's labels to its new column; a window that leaves a column with other windows in it, or that joins an existing column, doesn't.
+`niri msg windows` and the `column_labels` field of windows in the event stream show the labels of each window's column.
+
 ### Backwards Compatibility
 
 The JSON output *should* remain stable, as in:

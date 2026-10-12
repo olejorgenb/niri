@@ -31,7 +31,7 @@
 //! workspace just like any other. Then they come back, reconnect the second monitor, and now we
 //! don't want an unassuming workspace to end up on it.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::mem;
 use std::rc::Rc;
 use std::time::Duration;
@@ -39,7 +39,8 @@ use std::time::Duration;
 use monitor::{InsertHint, InsertPosition, InsertWorkspace, MonitorAddWindowTarget};
 use niri_config::utils::MergeWith as _;
 use niri_config::{
-    Config, CornerRadius, LayoutPart, PresetSize, Workspace as WorkspaceConfig, WorkspaceReference,
+    Config, CornerRadius, Label, LayoutPart, PresetSize, Workspace as WorkspaceConfig,
+    WorkspaceReference,
 };
 use niri_ipc::{ColumnDisplay, PositionChange, SizeChange, WindowLayout};
 use scrolling::{Column, ColumnWidth};
@@ -80,6 +81,7 @@ mod collapsed_column;
 pub mod floating;
 pub mod focus_ring;
 pub mod insert_hint_element;
+pub mod label;
 pub mod monitor;
 pub mod opening_window;
 pub mod scrolling;
@@ -325,6 +327,11 @@ pub trait LayoutElement {
     fn is_child_of(&self, parent: &Self) -> bool;
 
     fn rules(&self) -> &ResolvedWindowRules;
+
+    /// Effective labels of this window, sorted by side, priority and key.
+    fn labels(&self) -> &[niri_config::Label] {
+        &[]
+    }
 
     /// Runs periodic clean-up tasks.
     fn refresh(&self);
@@ -1853,6 +1860,35 @@ impl<W: LayoutElement> Layout<W> {
             return;
         };
         workspace.move_column_to_index_by_id(window, index);
+    }
+
+    /// Changes the labels of the column containing `window` with `f`, which returns whether it
+    /// changed anything. Returns whether the labels changed.
+    ///
+    /// Does nothing for floating windows and windows not in a column.
+    pub fn update_column_labels(
+        &mut self,
+        window: &W::Id,
+        f: impl FnOnce(&mut BTreeMap<String, Label>) -> bool,
+    ) -> bool {
+        let Some(workspace) = self.workspaces_mut().find(|ws| ws.has_window(window)) else {
+            return false;
+        };
+        workspace.update_column_labels(window, f)
+    }
+
+    /// Labels of the column containing `window`; empty if it isn't in a column.
+    pub fn column_labels(&self, window: &W::Id) -> &[Label] {
+        self.workspaces()
+            .find_map(|(_, _, ws)| ws.column_labels(window))
+            .unwrap_or(&[])
+    }
+
+    /// Calls `f` with each window in a labelled column and that column's labels.
+    pub fn with_column_labels<'a>(&'a self, mut f: impl FnMut(&'a W, &'a [Label])) {
+        for (_, _, ws) in self.workspaces() {
+            ws.with_column_labels(&mut f);
+        }
     }
 
     pub fn move_down(&mut self) {

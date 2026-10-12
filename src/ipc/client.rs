@@ -7,8 +7,9 @@ use anyhow::{anyhow, bail, Context};
 use niri_config::OutputName;
 use niri_ipc::socket::Socket;
 use niri_ipc::{
-    Action, Cast, CastKind, CastTarget, Event, KeyboardLayouts, LogicalOutput, Mode, Output,
-    OutputConfigChanged, Overview, Request, Response, Transform, Window, WindowLayout,
+    Action, Cast, CastKind, CastTarget, Event, KeyboardLayouts, Label, LabelSide, LogicalOutput,
+    Mode, Output, OutputConfigChanged, Overview, Request, Response, Transform, Window,
+    WindowLayout,
 };
 use serde_json::json;
 
@@ -735,6 +736,20 @@ fn print_window(window: &Window) {
         println!("  Workspace ID: (none)");
     }
 
+    if !window.labels.is_empty() {
+        println!("  Labels:");
+        for label in &window.labels {
+            print_label(label);
+        }
+    }
+
+    if !window.column_labels.is_empty() {
+        println!("  Column labels:");
+        for label in &window.column_labels {
+            print_label(label);
+        }
+    }
+
     let WindowLayout {
         is_column_collapsed,
         is_window_collapsed,
@@ -776,6 +791,24 @@ fn print_window(window: &Window) {
         fmt_rounded(window_offset_in_tile.0),
         fmt_rounded(window_offset_in_tile.1)
     );
+}
+
+fn print_label(label: &Label) {
+    let side = match label.side {
+        LabelSide::Top => "top",
+        LabelSide::Bottom => "bottom",
+        LabelSide::Left => "left",
+        LabelSide::Right => "right",
+    };
+    let [r, g, b, a] = label.color;
+    let mut line = format!("    {}: {side}, #{r:02x}{g:02x}{b:02x}{a:02x}", label.key);
+    if label.priority != 0 {
+        line += &format!(", priority {}", label.priority);
+    }
+    if let Some(text) = &label.text {
+        line += &format!(", \"{text}\"");
+    }
+    println!("{line}");
 }
 
 fn print_cast(cast: &Cast) {

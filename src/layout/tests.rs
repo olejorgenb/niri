@@ -3,8 +3,8 @@ use std::cell::{Cell, OnceCell, RefCell};
 use niri_config::utils::{Flag, MergeWith as _};
 use niri_config::workspace::WorkspaceName;
 use niri_config::{
-    CenterFocusedColumn, FloatOrInt, OutputName, Struts, TabIndicatorLength, TabIndicatorPosition,
-    WorkspaceReference,
+    CenterFocusedColumn, FloatOrInt, Label, LabelSide, OutputName, Struts, TabIndicatorLength,
+    TabIndicatorPosition, WorkspaceReference,
 };
 use proptest::prelude::*;
 use proptest_derive::Arbitrary;
@@ -17,6 +17,7 @@ mod animations;
 mod collapsed_column;
 mod collapsed_window;
 mod fullscreen;
+mod labels;
 mod move_window_to_column;
 
 impl<W: LayoutElement> Default for Layout<W> {
@@ -46,8 +47,12 @@ struct TestWindowInner {
     rules: ResolvedWindowRules,
 }
 
+/// Shared test window state, plus the labels of this copy of the window.
+///
+/// Labels live outside the `Rc` so that `labels()` can return a slice. Change them on the copy
+/// inside the layout, through `Layout::with_windows_mut()`, like the compositor does.
 #[derive(Debug, Clone)]
-struct TestWindow(Rc<TestWindowInner>);
+struct TestWindow(Rc<TestWindowInner>, Vec<Label>);
 
 #[derive(Debug, Clone, Arbitrary)]
 struct TestWindowParams {
@@ -79,24 +84,52 @@ impl TestWindowParams {
 
 impl TestWindow {
     fn new(params: TestWindowParams) -> Self {
-        Self(Rc::new(TestWindowInner {
-            id: params.id,
-            parent_id: Cell::new(params.parent_id),
-            bbox: Cell::new(params.bbox),
-            initial_bbox: params.bbox,
-            requested_size: Cell::new(None),
-            forced_size: Cell::new(None),
-            min_size: params.min_max_size.0,
-            max_size: params.min_max_size.1,
-            pending_sizing_mode: Cell::new(SizingMode::Normal),
-            pending_activated: Cell::new(false),
-            sizing_mode: Cell::new(SizingMode::Normal),
-            is_windowed_fullscreen: Cell::new(false),
-            is_pending_windowed_fullscreen: Cell::new(false),
-            animate_next_configure: Cell::new(false),
-            animation_snapshot: RefCell::new(None),
-            rules: params.rules.unwrap_or_default(),
-        }))
+        Self(
+            Rc::new(TestWindowInner {
+                id: params.id,
+                parent_id: Cell::new(params.parent_id),
+                bbox: Cell::new(params.bbox),
+                initial_bbox: params.bbox,
+                requested_size: Cell::new(None),
+                forced_size: Cell::new(None),
+                min_size: params.min_max_size.0,
+                max_size: params.min_max_size.1,
+                pending_sizing_mode: Cell::new(SizingMode::Normal),
+                pending_activated: Cell::new(false),
+                sizing_mode: Cell::new(SizingMode::Normal),
+                is_windowed_fullscreen: Cell::new(false),
+                is_pending_windowed_fullscreen: Cell::new(false),
+                animate_next_configure: Cell::new(false),
+                animation_snapshot: RefCell::new(None),
+                rules: params.rules.unwrap_or_default(),
+            }),
+            Vec::new(),
+        )
+    }
+
+    /// Sets or replaces the label with the same key. Returns whether the labels changed.
+    fn set_label(&mut self, label: Label) -> bool {
+        let mut labels = self.1.clone();
+        labels.retain(|l| l.key != label.key);
+        labels.push(label);
+        self.replace_labels(labels)
+    }
+
+    /// Removes the label with this key. Returns whether the labels changed.
+    fn unset_label(&mut self, key: &str) -> bool {
+        let mut labels = self.1.clone();
+        labels.retain(|l| l.key != key);
+        self.replace_labels(labels)
+    }
+
+    fn replace_labels(&mut self, labels: Vec<Label>) -> bool {
+        let ipc_labels = labels.into_iter().map(|l| (l.key.clone(), l)).collect();
+        let labels = label::effective_labels(&[], &ipc_labels);
+        if labels == self.1 {
+            return false;
+        }
+        self.1 = labels;
+        true
     }
 
     fn communicate(&self) -> bool {
@@ -268,6 +301,10 @@ impl LayoutElement for TestWindow {
         &self.0.rules
     }
 
+    fn labels(&self) -> &[Label] {
+        &self.1
+    }
+
     fn take_animation_snapshot(&mut self) -> Option<LayoutElementRenderSnapshot> {
         self.0.animation_snapshot.take()
     }
@@ -284,6 +321,25 @@ impl LayoutElement for TestWindow {
 
     fn is_urgent(&self) -> bool {
         false
+    }
+}
+
+fn arbitrary_label_side() -> impl Strategy<Value = LabelSide> {
+    prop_oneof![
+        Just(LabelSide::Top),
+        Just(LabelSide::Bottom),
+        Just(LabelSide::Left),
+        Just(LabelSide::Right),
+    ]
+}
+
+fn test_label(key: u8, side: LabelSide, text: bool) -> Label {
+    Label {
+        key: format!("key{key}"),
+        side,
+        color: niri_config::Color::from_rgba8_unpremul(255, 0, 0, 255),
+        text: text.then(|| String::from("text")),
+        priority: 0,
     }
 }
 
@@ -665,6 +721,36 @@ enum Op {
         id: usize,
         #[proptest(strategy = "proptest::option::of(arbitrary_size())")]
         size: Option<Size<i32, Logical>>,
+    },
+    SetWindowLabel {
+        #[proptest(strategy = "1..=5usize")]
+        id: usize,
+        #[proptest(strategy = "0..=2u8")]
+        key: u8,
+        #[proptest(strategy = "arbitrary_label_side()")]
+        side: LabelSide,
+        text: bool,
+    },
+    UnsetWindowLabel {
+        #[proptest(strategy = "1..=5usize")]
+        id: usize,
+        #[proptest(strategy = "0..=2u8")]
+        key: u8,
+    },
+    SetColumnLabel {
+        #[proptest(strategy = "1..=5usize")]
+        id: usize,
+        #[proptest(strategy = "0..=2u8")]
+        key: u8,
+        #[proptest(strategy = "arbitrary_label_side()")]
+        side: LabelSide,
+        text: bool,
+    },
+    UnsetColumnLabel {
+        #[proptest(strategy = "1..=5usize")]
+        id: usize,
+        #[proptest(strategy = "0..=2u8")]
+        key: u8,
     },
     Communicate(#[proptest(strategy = "1..=5usize")] usize),
     Refresh {
@@ -1464,6 +1550,49 @@ impl Op {
                         return;
                     }
                 }
+            }
+            Op::SetWindowLabel {
+                id,
+                key,
+                side,
+                text,
+            } => {
+                let mut changed = false;
+                layout.with_windows_mut(|win, _| {
+                    if win.0.id == id {
+                        changed = win.set_label(test_label(key, side, text));
+                    }
+                });
+                if changed {
+                    layout.update_window(&id, None);
+                }
+            }
+            Op::UnsetWindowLabel { id, key } => {
+                let mut changed = false;
+                layout.with_windows_mut(|win, _| {
+                    if win.0.id == id {
+                        changed = win.unset_label(&format!("key{key}"));
+                    }
+                });
+                if changed {
+                    layout.update_window(&id, None);
+                }
+            }
+            Op::SetColumnLabel {
+                id,
+                key,
+                side,
+                text,
+            } => {
+                let label = test_label(key, side, text);
+                layout.update_column_labels(&id, |labels| {
+                    labels.insert(label.key.clone(), label.clone()) != Some(label)
+                });
+            }
+            Op::UnsetColumnLabel { id, key } => {
+                layout.update_column_labels(&id, |labels| {
+                    labels.remove(&format!("key{key}")).is_some()
+                });
             }
             Op::Communicate(id) => {
                 let mut update = false;
@@ -3981,6 +4110,21 @@ prop_compose! {
 }
 
 prop_compose! {
+    fn arbitrary_labels()(
+        text_height in prop::option::of(arbitrary_spacing().prop_map(FloatOrInt)),
+        color_only_height in prop::option::of(arbitrary_spacing().prop_map(FloatOrInt)),
+        replace_tab_indicator in prop::option::of(any::<bool>().prop_map(Flag)),
+    ) -> niri_config::LabelsPart {
+        niri_config::LabelsPart {
+            text_height,
+            color_only_height,
+            replace_tab_indicator,
+            ..Default::default()
+        }
+    }
+}
+
+prop_compose! {
     fn arbitrary_border()(
         off in any::<bool>(),
         width in prop::option::of(arbitrary_spacing().prop_map(FloatOrInt)),
@@ -4041,6 +4185,7 @@ prop_compose! {
         border in prop::option::of(arbitrary_border()),
         shadow in prop::option::of(arbitrary_shadow()),
         tab_indicator in prop::option::of(arbitrary_tab_indicator()),
+        labels in prop::option::of(arbitrary_labels()),
         center_focused_column in prop::option::of(arbitrary_center_focused_column()),
         always_center_single_column in prop::option::of(any::<bool>().prop_map(Flag)),
         empty_workspace_above_first in prop::option::of(any::<bool>().prop_map(Flag)),
@@ -4055,6 +4200,7 @@ prop_compose! {
             border,
             shadow,
             tab_indicator,
+            labels,
             ..Default::default()
         }
     }

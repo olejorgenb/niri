@@ -96,6 +96,13 @@ window-rule {
         // urgent-gradient from="#800" to="#a33" angle=45
     }
 
+    label "env" {
+        side "top"
+        color "#c03030"
+        text "PROD"
+        priority 0
+    }
+
     geometry-corner-radius 12
     clip-to-geometry true
     tiled-state true
@@ -833,6 +840,49 @@ window-rule {
 
     tab-indicator {
         inactive-color "darkred"
+    }
+}
+```
+
+#### `label`
+
+Adds a label to the window: a colored strip, optionally with text, along one of its edges.
+Labels are good for telling apart windows that look the same, for example terminals connected to different machines.
+
+The argument is the label's key.
+A window can have several labels with different keys; when several matching rules set a label with the same key, the last one wins.
+
+- `side`: the edge to draw the label along, `"top"` (the default), `"bottom"`, `"left"` or `"right"`.
+- `color`: the label color, required. It takes the same syntax as other colors in the config.
+- `text`: optional text to draw on the label.
+- `priority`: the order of labels on the same edge, ascending; ties are broken by key. Defaults to 0.
+
+Labels on the same edge meld into one strip.
+See the [`labels` layout section](./Configuration:-Layout.md#labels) for how labels are drawn and how much space they take.
+
+Labels can also be set [over IPC](./IPC.md#window-labels).
+An IPC label overrides a rule label with the same key, and unsetting the IPC label brings the rule label back.
+
+Like other rules, labels follow the window's title, so a rule matching on `title` can show or hide a label as the title changes.
+
+```kdl
+// Mark terminals whose title says they are connected to a production host.
+window-rule {
+    match app-id="^kitty$" title="^prod-"
+
+    label "env" {
+        color "#c03030"
+        text "PROD"
+    }
+}
+
+// A thin colored strip on the left of every Firefox window.
+window-rule {
+    match app-id="^firefox$"
+
+    label "browser" {
+        side "left"
+        color "orange"
     }
 }
 ```

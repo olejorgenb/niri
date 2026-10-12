@@ -12,6 +12,7 @@ use niri::render_helpers::solid_color::{SolidColorBuffer, SolidColorRenderElemen
 use niri::render_helpers::RenderCtx;
 use niri::utils::transaction::Transaction;
 use niri::window::ResolvedWindowRules;
+use niri_config::Label;
 use smithay::backend::renderer::element::Kind;
 use smithay::output::{self, Output};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
@@ -34,6 +35,7 @@ pub struct TestWindow {
     id: usize,
     inner: Rc<RefCell<TestWindowInner>>,
     rules: ResolvedWindowRules,
+    labels: Vec<Label>,
 }
 
 impl TestWindow {
@@ -56,7 +58,20 @@ impl TestWindow {
                 csd_shadow_buffer: SolidColorBuffer::new((0., 0.), [0., 0., 0., 0.3]),
             })),
             rules: ResolvedWindowRules::default(),
+            labels: Vec::new(),
         }
+    }
+
+    pub fn with_corner_radius(mut self, radius: f32) -> Self {
+        self.rules.geometry_corner_radius = Some(radius.into());
+        self.rules.clip_to_geometry = Some(true);
+        self
+    }
+
+    /// Sets the labels, which must be sorted by side, priority and key.
+    pub fn with_labels(mut self, labels: Vec<Label>) -> Self {
+        self.labels = labels;
+        self
     }
 
     pub fn fixed_size(id: usize) -> Self {
@@ -251,6 +266,10 @@ impl LayoutElement for TestWindow {
 
     fn rules(&self) -> &ResolvedWindowRules {
         &self.rules
+    }
+
+    fn labels(&self) -> &[Label] {
+        &self.labels
     }
 
     fn take_animation_snapshot(&mut self) -> Option<LayoutElementRenderSnapshot> {

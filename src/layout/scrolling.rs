@@ -1,17 +1,27 @@
 use std::cmp::{max, min};
+use std::collections::BTreeMap;
 use std::iter::{self, zip};
 use std::rc::Rc;
 use std::time::Duration;
 
 use niri_config::utils::MergeWith as _;
-use niri_config::{CenterFocusedColumn, ColumnInsertionPosition, PresetSize, Struts};
+use niri_config::{
+    CenterFocusedColumn, ColumnInsertionPosition, CornerRadius, Label, LabelSide, PresetSize,
+    Struts, TabIndicatorPosition,
+};
 use niri_ipc::{ColumnDisplay, SizeChange, WindowLayout};
 use ordered_float::NotNan;
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::utils::{Logical, Point, Rectangle, Scale, Serial, Size};
 
 use super::closing_window::{ClosingWindow, ClosingWindowRenderElement};
-use super::collapsed_column::{CollapsedStrip, COLLAPSED_HEIGHT, COLLAPSED_WIDTH};
+use super::collapsed_column::{
+    CollapsedStrip, CollapsedStripRenderElement, COLLAPSED_HEIGHT, COLLAPSED_WIDTH,
+};
+use super::label::{
+    self, transform_color, Insets, LabelRenderElement, LabelStrips, StripsParams, TabLabels,
+    TabStripParams,
+};
 use super::monitor::InsertPosition;
 use super::tab_indicator::{TabIndicator, TabIndicatorRenderElement, TabInfo};
 use super::tile::{Tile, TileRenderElement, TileRenderSnapshot};
@@ -21,7 +31,6 @@ use crate::animation::{Animation, Clock};
 use crate::input::swipe_tracker::SwipeTracker;
 use crate::layout::SizingMode;
 use crate::niri_render_elements;
-use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
 use crate::render_helpers::renderer::NiriRenderer;
 use crate::render_helpers::xray::XrayPos;
 use crate::render_helpers::RenderCtx;
@@ -101,7 +110,8 @@ niri_render_elements! {
         Tile = TileRenderElement<R>,
         ClosingWindow = ClosingWindowRenderElement,
         TabIndicator = TabIndicatorRenderElement,
-        Collapsed = PrimaryGpuTextureRenderElement,
+        Collapsed = CollapsedStripRenderElement,
+        Label = LabelRenderElement,
     }
 }
 
@@ -197,6 +207,21 @@ pub struct Column<W: LayoutElement> {
 
     /// Tab indicator for the tabbed display mode.
     tab_indicator: TabIndicator,
+
+    /// Labels set over IPC, by key.
+    ipc_labels: BTreeMap<String, Label>,
+
+    /// Effective labels, sorted by side, priority and key.
+    labels: Vec<Label>,
+
+    /// Render state of the label strips around the column.
+    label_strips: LabelStrips,
+
+    /// Render state of the tab strip that replaces the tab indicator with labels.
+    tab_strip: LabelStrips,
+
+    /// Whether the column was active at the last `update_render_elements()`.
+    is_active: bool,
 
     /// Animation of the render offset during window swapping.
     move_animation: Option<MoveAnimation>,
@@ -468,21 +493,53 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         col.pending_sizing_mode().is_fullscreen()
     }
 
-    pub fn new_window_toplevel_bounds(&self, rules: &ResolvedWindowRules) -> Size<i32, Logical> {
+    /// Insets of a new tile for a window with these rules, before it has a tile.
+    fn new_window_insets(&self, rules: &ResolvedWindowRules) -> Insets {
         let border_config = self.options.layout.border.merged_with(&rules.border);
+        // Before mapping, only rule labels can exist.
+        label::normal_insets(
+            &self.options.layout.labels,
+            label::border_width(&border_config, self.scale),
+            &rules.labels,
+            None,
+            self.scale,
+        )
+    }
+
+    /// Extra size of the tab indicator of a new column for a window with these rules.
+    fn new_column_tab_extra(
+        &self,
+        will_tab: bool,
+        rules: &ResolvedWindowRules,
+    ) -> Size<f64, Logical> {
+        if !will_tab {
+            return Size::from((0., 0.));
+        }
+
+        // A tab strip in place of the tab indicator shows the window's own labels on its side,
+        // which new_window_insets() already makes room for.
+        let tab_indicator = &self.options.layout.tab_indicator;
+        if self.options.layout.labels.replace_tab_indicator {
+            let side = tab_indicator_side(tab_indicator.position);
+            if rules.labels.iter().any(|label| label.side == side) {
+                return Size::from((0., 0.));
+            }
+        }
+
+        TabIndicator::new(*tab_indicator).extra_size(1, self.scale)
+    }
+
+    pub fn new_window_toplevel_bounds(&self, rules: &ResolvedWindowRules) -> Size<i32, Logical> {
+        let insets = self.new_window_insets(rules);
 
         let display_mode = rules
             .default_column_display
             .unwrap_or(self.options.layout.default_column_display);
         let will_tab = display_mode == ColumnDisplay::Tabbed;
-        let extra_size = if will_tab {
-            TabIndicator::new(self.options.layout.tab_indicator).extra_size(1, self.scale)
-        } else {
-            Size::from((0., 0.))
-        };
+        let extra_size = self.new_column_tab_extra(will_tab, rules);
 
         compute_toplevel_bounds(
-            border_config,
+            insets,
             self.working_area.size,
             extra_size,
             self.options.layout.gaps,
@@ -495,28 +552,19 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         height: Option<PresetSize>,
         rules: &ResolvedWindowRules,
     ) -> Size<i32, Logical> {
-        let border = self.options.layout.border.merged_with(&rules.border);
+        let insets = self.new_window_insets(rules);
 
         let display_mode = rules
             .default_column_display
             .unwrap_or(self.options.layout.default_column_display);
         let will_tab = display_mode == ColumnDisplay::Tabbed;
-        let extra = if will_tab {
-            TabIndicator::new(self.options.layout.tab_indicator).extra_size(1, self.scale)
-        } else {
-            Size::from((0., 0.))
-        };
+        let extra = self.new_column_tab_extra(will_tab, rules);
 
         let working_size = self.working_area.size;
 
         let width = if let Some(size) = width {
             let size = match resolve_preset_size(size, &self.options, working_size.w, extra.w) {
-                ResolvedSize::Tile(mut size) => {
-                    if !border.off {
-                        size -= border.width * 2.;
-                    }
-                    size
-                }
+                ResolvedSize::Tile(size) => size - insets.horizontal(),
                 ResolvedSize::Window(size) => size,
             };
 
@@ -525,19 +573,12 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             0
         };
 
-        let mut full_height = self.working_area.size.h - self.options.layout.gaps * 2.;
-        if !border.off {
-            full_height -= border.width * 2.;
-        }
+        let full_height =
+            self.working_area.size.h - self.options.layout.gaps * 2. - insets.vertical();
 
         let height = if let Some(height) = height {
             let height = match resolve_preset_size(height, &self.options, working_size.h, extra.h) {
-                ResolvedSize::Tile(mut size) => {
-                    if !border.off {
-                        size -= border.width * 2.;
-                    }
-                    size
-                }
+                ResolvedSize::Tile(size) => size - insets.vertical(),
                 ResolvedSize::Window(size) => size,
             };
             f64::min(height, full_height)
@@ -1070,8 +1111,12 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         // If this is the only tile in the column, remove the whole column.
         if self.columns[column_idx].tiles.len() == 1 {
             let mut column = self.remove_column_by_idx(column_idx, anim_config);
+            let mut tile = column.tiles.remove(tile_idx);
+            tile.set_tab_label_side(None);
+            // The column goes away with its only tile; its labels go along.
+            tile.column_labels = column.ipc_labels;
             return RemovedTile {
-                tile: column.tiles.remove(tile_idx),
+                tile,
                 width: column.width,
                 is_full_width: column.is_full_width,
                 is_floating: false,
@@ -1099,7 +1144,8 @@ impl<W: LayoutElement> ScrollingSpace<W> {
 
         let was_normal = column.sizing_mode().is_normal();
 
-        let tile = column.tiles.remove(tile_idx);
+        let mut tile = column.tiles.remove(tile_idx);
+        tile.set_tab_label_side(None);
         column.data.remove(tile_idx);
 
         // If an active column became non-fullscreen after removing the tile, clear the stored
@@ -1747,6 +1793,70 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         }
 
         self.move_column_to(index.saturating_sub(1).min(self.columns.len() - 1));
+    }
+
+    /// Changes the labels of the column containing `window` with `f`, which returns whether it
+    /// changed anything. Returns whether the labels changed.
+    pub fn update_column_labels(
+        &mut self,
+        window: &W::Id,
+        f: impl FnOnce(&mut BTreeMap<String, Label>) -> bool,
+    ) -> bool {
+        let Some(col_idx) = self.columns.iter().position(|col| col.contains(window)) else {
+            return false;
+        };
+
+        let column = &mut self.columns[col_idx];
+        if !column.update_labels(f) {
+            return false;
+        }
+
+        // Left and right labels change the width of a fixed-width column right away. Move the
+        // other columns along, like for a resize.
+        let prev_width = self.data[col_idx].width;
+        self.data[col_idx].update(column);
+        let offset = prev_width - self.data[col_idx].width;
+        if offset != 0. {
+            let config = self.options.animations.window_movement.0;
+            if self.active_column_idx <= col_idx {
+                for col in &mut self.columns[col_idx + 1..] {
+                    col.animate_move_from_with_config(offset, config);
+                }
+            } else {
+                for col in &mut self.columns[..=col_idx] {
+                    col.animate_move_from_with_config(-offset, config);
+                }
+            }
+
+            if col_idx == self.active_column_idx
+                && self.interactive_resize.is_none()
+                && !self.view_offset.is_gesture()
+            {
+                self.animate_view_offset_to_column(None, col_idx, None);
+            }
+        }
+
+        true
+    }
+
+    /// Labels of the column containing `window`, if it is in this space.
+    pub fn column_labels(&self, window: &W::Id) -> Option<&[Label]> {
+        self.columns
+            .iter()
+            .find(|col| col.contains(window))
+            .map(Column::labels)
+    }
+
+    /// Calls `f` with each window in a labelled column and that column's labels.
+    pub fn with_column_labels<'a>(&'a self, mut f: impl FnMut(&'a W, &'a [Label])) {
+        for col in &self.columns {
+            if col.labels.is_empty() {
+                continue;
+            }
+            for tile in &col.tiles {
+                f(tile.window(), &col.labels);
+            }
+        }
     }
 
     /// Move the column containing `window` to `index` (1-based), without changing focus or
@@ -2757,13 +2867,16 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                     }
                 };
 
-                // Adjust for place-within-column tab indicator.
+                // Adjust for place-within-column tab indicator and column labels.
                 let origin_x = col.tiles_origin().x;
-                let extra_w = if is_tabbed && col.sizing_mode().is_normal() {
-                    col.tab_indicator.extra_size(col.tiles.len(), col.scale).w
+                let mut extra_w = if is_tabbed && col.sizing_mode().is_normal() {
+                    col.tab_extra().1.w
                 } else {
                     0.
                 };
+                if col.sizing_mode().is_normal() {
+                    extra_w += col.label_insets().horizontal();
+                }
 
                 let size = Size::from((self.data[column_index].width - extra_w, height));
                 let loc = Point::from((self.column_x(column_index) + origin_x, y));
@@ -3271,16 +3384,23 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                     win.title()
                 };
                 let size = Size::from((COLLAPSED_WIDTH, col.collapsed_height()));
-                if let Some(elem) = col.collapsed_strip.render(
+                let config = &self.options.layout.labels;
+                let bands: Vec<_> = col
+                    .labels
+                    .iter()
+                    .chain(win.labels())
+                    .map(|label| transform_color(config, label.color, col.is_active))
+                    .collect();
+                col.collapsed_strip.render(
                     ctx.as_gles().renderer,
                     pos,
                     size,
                     self.scale,
                     focus_ring && first,
                     &title,
-                ) {
-                    push(elem.into());
-                }
+                    &bands,
+                    &mut |elem| push(elem.into()),
+                );
                 first = false;
                 continue;
             }
@@ -3291,6 +3411,64 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                 let pos = pos.to_physical_precise_round(scale).to_logical(scale);
                 col.tab_indicator
                     .render(ctx.renderer, pos, &mut |elem| push(elem.into()));
+            }
+
+            if let Some((side, strip)) = col.tab_strip_area() {
+                let pos = view_off + col_off + col_render_off;
+                let pos = pos.to_physical_precise_round(scale).to_logical(scale);
+                let config = col.tab_indicator.config();
+                let tabs: Vec<_> = col
+                    .tiles
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, tile)| {
+                        let is_shown = idx == col.active_tile_idx;
+                        let is_urgent = tile.window().is_urgent();
+                        let info = TabInfo::from_tile(
+                            tile,
+                            Point::default(),
+                            is_shown,
+                            is_urgent,
+                            &config,
+                        );
+                        // Like the tab indicator, which halves the colors of inactive columns.
+                        let mut fallback = info.gradient.from;
+                        if !col.is_active {
+                            fallback *= 0.5;
+                        }
+                        TabLabels {
+                            labels: tile.window().labels(),
+                            fallback,
+                            dim_level: tab_dim_level(col.is_active, is_shown),
+                        }
+                    })
+                    .collect();
+                let params = TabStripParams {
+                    config: &self.options.layout.labels,
+                    side,
+                    strip,
+                    gap: col.tab_strip_gap(),
+                    scale: self.scale,
+                };
+                col.tab_strip
+                    .render_tabs(ctx.r(), pos, &params, &tabs, &mut |elem| push(elem.into()));
+            }
+
+            if let Some(area) = col.label_area() {
+                let pos = view_off + col_off + col_render_off + area.loc;
+                let pos = pos.to_physical_precise_round(scale).to_logical(scale);
+                let params = StripsParams {
+                    config: &self.options.layout.labels,
+                    labels: &col.labels,
+                    skip_side: None,
+                    tile_size: area.size,
+                    border_width: 0.,
+                    window_radius: CornerRadius::default(),
+                    is_active: col.is_active,
+                    scale: self.scale,
+                };
+                col.label_strips
+                    .render(ctx.r(), pos, &params, &mut |elem| push(elem.into()));
             }
 
             for (tile, tile_off, visible) in col.tiles_in_render_order() {
@@ -3312,16 +3490,22 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                     } else {
                         win.title()
                     };
-                    if let Some(elem) = tile.collapsed_row.render(
+                    let config = &self.options.layout.labels;
+                    let bands: Vec<_> = win
+                        .labels()
+                        .iter()
+                        .map(|label| transform_color(config, label.color, tile.is_active()))
+                        .collect();
+                    tile.collapsed_row.render(
                         ctx.as_gles().renderer,
                         tile_pos,
                         col.collapsed_row_size(),
                         self.scale,
                         focus_ring,
                         &title,
-                    ) {
-                        push(elem.into());
-                    }
+                        &bands,
+                        &mut |elem| push(elem.into()),
+                    );
                     continue;
                 }
 
@@ -3371,8 +3555,21 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                 continue;
             }
 
+            // Hit the tab strip that replaces the tab indicator.
+            if let Some((side, strip)) = col.tab_strip_area() {
+                let col_pos = view_off + col_off + col_render_off;
+                let col_pos = col_pos.to_physical_precise_round(scale).to_logical(scale);
+                let rects =
+                    label::tab_rects(strip, side, col.tiles.len(), col.tab_strip_gap(), scale);
+                if let Some(idx) = rects.iter().position(|rect| rect.contains(pos - col_pos)) {
+                    let hit = HitType::Activate {
+                        is_tab_indicator: true,
+                    };
+                    return Some((col.tiles[idx].window(), hit));
+                }
+            }
             // Hit the tab indicator.
-            if col.display_mode == ColumnDisplay::Tabbed && col.sizing_mode().is_normal() {
+            else if col.display_mode == ColumnDisplay::Tabbed && col.sizing_mode().is_normal() {
                 let col_pos = view_off + col_off + col_render_off;
                 let col_pos = col_pos.to_physical_precise_round(scale).to_logical(scale);
 
@@ -3386,6 +3583,23 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                         is_tab_indicator: true,
                     };
                     return Some((col.tiles[idx].window(), hit));
+                }
+            }
+
+            // Hit the column labels.
+            if let Some(area) = col.label_area() {
+                let col_pos = view_off + col_off + col_render_off;
+                let col_pos = col_pos.to_physical_precise_round(scale).to_logical(scale);
+                let pos_in_col = pos - col_pos;
+                let insets = col.label_insets();
+                let mut inner = area;
+                inner.loc += Point::from((insets.left, insets.top));
+                inner.size -= Size::from((insets.horizontal(), insets.vertical()));
+                if area.contains(pos_in_col) && !inner.contains(pos_in_col) {
+                    let hit = HitType::Activate {
+                        is_tab_indicator: false,
+                    };
+                    return Some((col.tiles[col.active_tile_idx].window(), hit));
                 }
             }
 
@@ -4082,6 +4296,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             };
 
             for (tile_idx, tile) in col.tiles.iter_mut().enumerate() {
+                let insets = tile.normal_insets();
                 let win = tile.window_mut();
 
                 let active_in_column = col.active_tile_idx == tile_idx;
@@ -4100,9 +4315,8 @@ impl<W: LayoutElement> ScrollingSpace<W> {
 
                 win.set_interactive_resize(col_resize_data);
 
-                let border_config = self.options.layout.border.merged_with(&win.rules().border);
                 let bounds = compute_toplevel_bounds(
-                    border_config,
+                    insets,
                     self.working_area.size,
                     extra_size,
                     self.options.layout.gaps,
@@ -4343,10 +4557,32 @@ impl WindowHeight {
     }
 }
 
+/// Side of a column that the tab indicator, or the tab strip replacing it, is on.
+fn tab_indicator_side(position: TabIndicatorPosition) -> LabelSide {
+    match position {
+        TabIndicatorPosition::Left => LabelSide::Left,
+        TabIndicatorPosition::Right => LabelSide::Right,
+        TabIndicatorPosition::Top => LabelSide::Top,
+        TabIndicatorPosition::Bottom => LabelSide::Bottom,
+    }
+}
+
+/// How many times a tab's labels are dimmed in a tab strip.
+///
+/// Labels of inactive windows are dimmed once. In an inactive column, hidden tabs are dimmed twice,
+/// so that the shown tab still stands out.
+fn tab_dim_level(column_is_active: bool, is_shown: bool) -> u8 {
+    match (column_is_active, is_shown) {
+        (true, true) => 0,
+        (true, false) | (false, true) => 1,
+        (false, false) => 2,
+    }
+}
+
 impl<W: LayoutElement> Column<W> {
     #[allow(clippy::too_many_arguments)]
     fn new_with_tile(
-        tile: Tile<W>,
+        mut tile: Tile<W>,
         view_size: Size<f64, Logical>,
         working_area: Rectangle<f64, Logical>,
         parent_area: Rectangle<f64, Logical>,
@@ -4378,6 +4614,10 @@ impl<W: LayoutElement> Column<W> {
             .iter()
             .position(|preset| width == ColumnWidth::from(*preset));
 
+        // Take over the labels of the column the tile was alone in.
+        let ipc_labels = std::mem::take(&mut tile.column_labels);
+        let labels = label::effective_labels(&[], &ipc_labels);
+
         let mut rv = Self {
             tiles: vec![],
             data: vec![],
@@ -4389,8 +4629,13 @@ impl<W: LayoutElement> Column<W> {
             is_pending_fullscreen: false,
             display_mode,
             tab_indicator: TabIndicator::new(options.layout.tab_indicator),
+            ipc_labels,
+            labels,
+            label_strips: LabelStrips::default(),
+            tab_strip: LabelStrips::default(),
+            is_active: false,
             collapsed: false,
-            collapsed_strip: CollapsedStrip::default(),
+            collapsed_strip: CollapsedStrip::vertical(),
             move_animation: None,
             view_size,
             working_area,
@@ -4466,6 +4711,14 @@ impl<W: LayoutElement> Column<W> {
             update_sizes = true;
         }
 
+        let labels = &self.options.layout.labels;
+        let new_labels = &options.layout.labels;
+        if labels.text_height != new_labels.text_height
+            || labels.color_only_height != new_labels.color_only_height
+        {
+            update_sizes = true;
+        }
+
         for (tile, data) in zip(&mut self.tiles, &mut self.data) {
             tile.update_config(view_size, scale, options.clone());
             data.update(tile);
@@ -4478,6 +4731,10 @@ impl<W: LayoutElement> Column<W> {
         self.parent_area = parent_area;
         self.scale = scale;
         self.options = options;
+
+        if self.sync_tab_label_side() {
+            update_sizes = true;
+        }
 
         if update_sizes {
             self.update_tile_sizes(false);
@@ -4519,6 +4776,7 @@ impl<W: LayoutElement> Column<W> {
     }
 
     pub fn update_render_elements(&mut self, is_active: bool, view_rect: Rectangle<f64, Logical>) {
+        self.is_active = is_active;
         let active_idx = self.active_tile_idx;
         for (tile_idx, (tile, tile_off)) in self.tiles_mut().enumerate() {
             let is_active = is_active && tile_idx == active_idx;
@@ -4543,7 +4801,9 @@ impl<W: LayoutElement> Column<W> {
         // you don't want that to happen in fullscreen. Also, laying things out correctly when the
         // tab indicator is within the column and the column goes fullscreen, would require too
         // many changes to the code for too little benefit (it's mostly invisible anyway).
-        let enabled = self.display_mode == ColumnDisplay::Tabbed && self.sizing_mode().is_normal();
+        let enabled = self.display_mode == ColumnDisplay::Tabbed
+            && self.sizing_mode().is_normal()
+            && self.tab_strip_area().is_none();
 
         self.tab_indicator.update_render_elements(
             enabled,
@@ -4719,6 +4979,9 @@ impl<W: LayoutElement> Column<W> {
         // Multi-window collapsed columns are not supported yet.
         self.collapsed = false;
         tile.update_config(self.view_size, self.scale, self.options.clone());
+        // The labels of the tile's previous column don't apply to this one.
+        tile.column_labels.clear();
+        tile.set_tab_label_side(self.tab_label_side());
 
         // Inserting a tile pushes down all tiles below it, but also in always-centering mode it
         // will affect the X position of all tiles in the column.
@@ -4802,13 +5065,86 @@ impl<W: LayoutElement> Column<W> {
         }
     }
 
+    /// Changes the labels with `f`, which returns whether it changed anything. Returns whether
+    /// the labels changed.
+    fn update_labels(&mut self, f: impl FnOnce(&mut BTreeMap<String, Label>) -> bool) -> bool {
+        if !f(&mut self.ipc_labels) {
+            return false;
+        }
+
+        let prev_origin = self.tiles_origin();
+        self.labels = label::effective_labels(&[], &self.ipc_labels);
+        let origin_delta = prev_origin - self.tiles_origin();
+        if origin_delta != Point::new(0., 0.) {
+            for (tile, _pos) in self.tiles_mut() {
+                tile.animate_move_from(origin_delta);
+            }
+        }
+
+        self.update_tile_sizes(true);
+        true
+    }
+
+    pub fn labels(&self) -> &[Label] {
+        &self.labels
+    }
+
+    /// Thickness of the column label strips; zero while the column is collapsed.
+    fn label_insets(&self) -> Insets {
+        if self.collapsed || self.labels.is_empty() {
+            return Insets::default();
+        }
+        label::strip_insets(&self.options.layout.labels, &self.labels, self.scale)
+    }
+
+    /// Area that the column labels surround, including them, relative to the column; `None` when
+    /// they aren't shown.
+    ///
+    /// Follows the animated tile sizes and positions, like the tab indicator.
+    fn label_area(&self) -> Option<Rectangle<f64, Logical>> {
+        if self.labels.is_empty() || self.collapsed || !self.sizing_mode().is_normal() {
+            return None;
+        }
+
+        let insets = self.label_insets();
+        let tabbed = self.display_mode == ColumnDisplay::Tabbed;
+        let (tab_offset, tab_extra) = if tabbed {
+            self.tab_extra()
+        } else {
+            (Point::default(), Size::default())
+        };
+
+        let tiles_origin = self.tiles_origin();
+        let tiles_size = if tabbed {
+            self.tabbed_tiles_area().size
+        } else {
+            let mut size = Size::<f64, Logical>::default();
+            for (idx, (tile, tile_off)) in self.tiles().enumerate() {
+                let pos = tile_off + tile.render_offset() - tiles_origin;
+                let tile_size = if self.data[idx].collapsed {
+                    self.collapsed_row_size()
+                } else {
+                    tile.animated_tile_size()
+                };
+                size.w = f64::max(size.w, pos.x + tile_size.w);
+                size.h = f64::max(size.h, pos.y + tile_size.h);
+            }
+            size
+        };
+
+        let loc = tiles_origin - tab_offset - Point::from((insets.left, insets.top));
+        let size = tiles_size + tab_extra + Size::from((insets.horizontal(), insets.vertical()));
+        Some(Rectangle::new(loc, size))
+    }
+
     /// Extra size taken up by elements in the column such as the tab indicator.
     fn extra_size(&self) -> Size<f64, Logical> {
+        let labels = self.label_insets();
+        let mut extra = Size::from((labels.horizontal(), labels.vertical()));
         if self.display_mode == ColumnDisplay::Tabbed {
-            self.tab_indicator.extra_size(self.tiles.len(), self.scale)
-        } else {
-            Size::from((0., 0.))
+            extra += self.tab_extra().1;
         }
+        extra
     }
 
     fn resolve_preset_width(&self, preset: PresetSize) -> ResolvedSize {
@@ -5026,7 +5362,7 @@ impl<W: LayoutElement> Column<W> {
         }
 
         let gaps_left = self.options.layout.gaps * (self.tiles.len() + 1) as f64;
-        let mut height_left = working_size.h - gaps_left;
+        let mut height_left = working_size.h - gaps_left - extra_size.h;
         let mut auto_tiles_left = self.tiles.len();
 
         // Subtract all fixed-height tiles.
@@ -5271,8 +5607,11 @@ impl<W: LayoutElement> Column<W> {
         let mut tiles_width = self.tiles_width();
 
         if self.display_mode == ColumnDisplay::Tabbed && self.sizing_mode().is_normal() {
-            let extra_size = self.tab_indicator.extra_size(self.tiles.len(), self.scale);
-            tiles_width += extra_size.w;
+            tiles_width += self.tab_extra().1.w;
+        }
+
+        if self.sizing_mode().is_normal() {
+            tiles_width += self.label_insets().horizontal();
         }
 
         tiles_width
@@ -5762,6 +6101,7 @@ impl<W: LayoutElement> Column<W> {
 
         // Now switch the display mode for real.
         self.display_mode = display;
+        self.sync_tab_label_side();
         self.update_tile_sizes(true);
     }
 
@@ -5779,10 +6119,12 @@ impl<W: LayoutElement> Column<W> {
 
         origin.y += self.working_area.loc.y + self.options.layout.gaps;
 
+        // Column labels are outermost, the tab indicator sits between them and the tiles.
+        let labels = self.label_insets();
+        origin += Point::from((labels.left, labels.top));
+
         if self.display_mode == ColumnDisplay::Tabbed {
-            origin += self
-                .tab_indicator
-                .content_offset(self.tiles.len(), self.scale);
+            origin += self.tab_extra().0;
         }
 
         origin
@@ -5899,7 +6241,8 @@ impl<W: LayoutElement> Column<W> {
         zip(tiles, offsets)
     }
 
-    fn tab_indicator_area(&self) -> Rectangle<f64, Logical> {
+    /// Area of the tiles in tabbed mode.
+    fn tabbed_tiles_area(&self) -> Rectangle<f64, Logical> {
         // We'd like to use the active tile's animated size for the tab indicator, however we need
         // to be mindful of the case where the active tile is smaller than some other tile in the
         // column. The column assumes the size of the largest tile.
@@ -5925,6 +6268,117 @@ impl<W: LayoutElement> Column<W> {
         let area_size = Size::from((tile.animated_tile_size().w, max_height));
 
         Rectangle::new(self.tiles_origin(), area_size)
+    }
+
+    /// Side of the tab strip that replaces the tab indicator, if the column is tabbed and the
+    /// config asks for one.
+    ///
+    /// Tiles leave their labels on this side to the tab strip, even while the strip is hidden.
+    fn tab_label_side(&self) -> Option<LabelSide> {
+        if self.display_mode != ColumnDisplay::Tabbed
+            || !self.options.layout.labels.replace_tab_indicator
+        {
+            return None;
+        }
+        Some(tab_indicator_side(self.tab_indicator.config().position))
+    }
+
+    /// Tells the tiles which side the tab strip shows. Returns whether any tile changed.
+    fn sync_tab_label_side(&mut self) -> bool {
+        let side = self.tab_label_side();
+        let mut changed = false;
+        for (tile, data) in zip(&mut self.tiles, &mut self.data) {
+            if tile.set_tab_label_side(side) {
+                data.update(tile);
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Thickness of the tab strip; zero when there is none, and then the tab indicator shows.
+    fn tab_strip_thickness(&self) -> f64 {
+        let Some(side) = self.tab_label_side() else {
+            return 0.;
+        };
+        label::tab_strip_thickness(
+            &self.options.layout.labels,
+            self.tiles.iter().map(|tile| tile.window().labels()),
+            side,
+            self.scale,
+        )
+    }
+
+    /// Offset of the tabbed content and extra size taken up by the tab strip or, without one,
+    /// the tab indicator. Only applies in tabbed mode.
+    fn tab_extra(&self) -> (Point<f64, Logical>, Size<f64, Logical>) {
+        let thickness = self.tab_strip_thickness();
+        if thickness == 0. {
+            let count = self.tiles.len();
+            return (
+                self.tab_indicator.content_offset(count, self.scale),
+                self.tab_indicator.extra_size(count, self.scale),
+            );
+        }
+
+        match self.tab_label_side() {
+            Some(LabelSide::Top) => (Point::from((0., thickness)), Size::from((0., thickness))),
+            Some(LabelSide::Left) => (Point::from((thickness, 0.)), Size::from((thickness, 0.))),
+            Some(LabelSide::Bottom) => (Point::default(), Size::from((0., thickness))),
+            Some(LabelSide::Right) => (Point::default(), Size::from((thickness, 0.))),
+            None => unreachable!(),
+        }
+    }
+
+    /// Side and area of the tab strip, relative to the column; `None` when it isn't shown.
+    fn tab_strip_area(&self) -> Option<(LabelSide, Rectangle<f64, Logical>)> {
+        if !self.sizing_mode().is_normal() {
+            return None;
+        }
+        let side = self.tab_label_side()?;
+        let thickness = self.tab_strip_thickness();
+        if thickness == 0. {
+            return None;
+        }
+
+        let area = self.tabbed_tiles_area();
+        let (loc, size) = match side {
+            LabelSide::Top => (
+                area.loc - Point::from((0., thickness)),
+                Size::from((area.size.w, thickness)),
+            ),
+            LabelSide::Bottom => (
+                area.loc + Point::from((0., area.size.h)),
+                Size::from((area.size.w, thickness)),
+            ),
+            LabelSide::Left => (
+                area.loc - Point::from((thickness, 0.)),
+                Size::from((thickness, area.size.h)),
+            ),
+            LabelSide::Right => (
+                area.loc + Point::from((area.size.w, 0.)),
+                Size::from((thickness, area.size.h)),
+            ),
+        };
+        Some((side, Rectangle::new(loc, size)))
+    }
+
+    /// Gap between tabs in the tab strip.
+    fn tab_strip_gap(&self) -> f64 {
+        self.tab_indicator.config().gaps_between_tabs
+    }
+
+    fn tab_indicator_area(&self) -> Rectangle<f64, Logical> {
+        let mut area = self.tabbed_tiles_area();
+
+        // Outside the column, the tab indicator goes outside the column labels too.
+        if !self.tab_indicator.config().place_within_column {
+            let insets = self.label_insets();
+            area.loc -= Point::from((insets.left, insets.top));
+            area.size += Size::from((insets.horizontal(), insets.vertical()));
+        }
+
+        area
     }
 
     pub fn start_open_animation(&mut self, id: &W::Id) -> bool {
@@ -5970,6 +6424,11 @@ impl<W: LayoutElement> Column<W> {
         }
         assert!(self.active_tile_idx < self.tiles.len());
         assert_eq!(self.tiles.len(), self.data.len());
+        assert_eq!(
+            self.labels,
+            label::effective_labels(&[], &self.ipc_labels),
+            "effective column labels must be up to date"
+        );
 
         if !self.pending_sizing_mode().is_normal() {
             assert!(self.tiles.len() == 1 || self.display_mode == ColumnDisplay::Tabbed);
@@ -6007,6 +6466,15 @@ impl<W: LayoutElement> Column<W> {
                 tile.window().pending_sizing_mode()
             );
             assert_eq!(self.view_size, tile.view_size());
+            assert!(
+                tile.column_labels.is_empty(),
+                "tiles in a column mustn't carry column labels"
+            );
+            assert_eq!(
+                tile.tab_label_side(),
+                self.tab_label_side(),
+                "tiles must leave the tab strip's side to it"
+            );
             tile.verify_invariants();
 
             let mut data2 = *data;
@@ -6140,19 +6608,20 @@ fn compute_working_area(
 }
 
 fn compute_toplevel_bounds(
-    border_config: niri_config::Border,
+    insets: Insets,
     working_area_size: Size<f64, Logical>,
     extra_size: Size<f64, Logical>,
     gaps: f64,
 ) -> Size<i32, Logical> {
-    let mut border = 0.;
-    if !border_config.off {
-        border = border_config.width * 2.;
-    }
-
     Size::from((
-        f64::max(working_area_size.w - gaps * 2. - extra_size.w - border, 1.),
-        f64::max(working_area_size.h - gaps * 2. - extra_size.h - border, 1.),
+        f64::max(
+            working_area_size.w - gaps * 2. - extra_size.w - insets.horizontal(),
+            1.,
+        ),
+        f64::max(
+            working_area_size.h - gaps * 2. - extra_size.h - insets.vertical(),
+            1.,
+        ),
     ))
     .to_i32_floor()
 }

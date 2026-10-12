@@ -1,10 +1,11 @@
 use std::cmp::max;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::Duration;
 
 use niri_config::utils::MergeWith as _;
 use niri_config::{
-    CenterFocusedColumn, CornerRadius, OutputName, PresetSize, Workspace as WorkspaceConfig,
+    CenterFocusedColumn, CornerRadius, Label, OutputName, PresetSize, Workspace as WorkspaceConfig,
 };
 use niri_ipc::{ColumnDisplay, PositionChange, SizeChange, WindowLayout};
 use smithay::backend::renderer::element::Kind;
@@ -24,7 +25,7 @@ use super::scrolling::{
 use super::shadow::Shadow;
 use super::tile::{Tile, TileRenderSnapshot};
 use super::{
-    ActivateWindow, HitType, InsertPosition, InteractiveResizeData, LayoutElement, Options,
+    label, ActivateWindow, HitType, InsertPosition, InteractiveResizeData, LayoutElement, Options,
     RemovedTile, SizeFrac,
 };
 use crate::animation::Clock;
@@ -898,12 +899,20 @@ impl<W: LayoutElement> Workspace<W> {
             PresetSize::Fixed(fixed) => {
                 let mut fixed = f64::from(fixed);
 
-                // Add border width since ColumnWidth includes borders.
+                // Add insets since ColumnWidth includes borders and labels.
                 let rules = window.rules();
                 let border = self.options.layout.border.merged_with(&rules.border);
-                if !border.off {
-                    fixed += border.width * 2.;
-                }
+                let scale = self.scale.fractional_scale();
+                let border_width = label::border_width(&border, scale);
+                let labels = window.labels();
+                let insets = label::normal_insets(
+                    &self.options.layout.labels,
+                    border_width,
+                    labels,
+                    None,
+                    scale,
+                );
+                fixed += insets.horizontal();
 
                 ColumnWidth::Fixed(fixed)
             }
@@ -1089,6 +1098,25 @@ impl<W: LayoutElement> Workspace<W> {
     /// No-op if `window` is not a tiled window in the scrolling layout (e.g. it is floating).
     pub fn move_column_to_index_by_id(&mut self, window: &W::Id, index: usize) {
         self.scrolling.move_column_to_index_of(window, index);
+    }
+
+    /// Labels of the column containing `window`, if it is in the scrolling layout.
+    pub fn column_labels(&self, window: &W::Id) -> Option<&[Label]> {
+        self.scrolling.column_labels(window)
+    }
+
+    /// Calls `f` with each window in a labelled column and that column's labels.
+    pub fn with_column_labels<'a>(&'a self, f: impl FnMut(&'a W, &'a [Label])) {
+        self.scrolling.with_column_labels(f)
+    }
+
+    /// Changes the labels of the column containing `window`; floating windows have none.
+    pub fn update_column_labels(
+        &mut self,
+        window: &W::Id,
+        f: impl FnOnce(&mut BTreeMap<String, Label>) -> bool,
+    ) -> bool {
+        self.scrolling.update_column_labels(window, f)
     }
 
     pub fn move_down(&mut self) -> bool {

@@ -35,6 +35,7 @@ pub mod debug;
 pub mod error;
 pub mod gestures;
 pub mod input;
+pub mod label;
 pub mod layer_rule;
 pub mod layout;
 pub mod misc;
@@ -51,6 +52,7 @@ pub use crate::debug::Debug;
 pub use crate::error::{ConfigIncludeError, ConfigParseResult};
 pub use crate::gestures::Gestures;
 pub use crate::input::{Input, ModKey, ScrollMethod, TrackLayout, WarpMouseToFocusMode, Xkb};
+pub use crate::label::{Label, LabelSide, Labels, LabelsPart, VerticalText};
 pub use crate::layer_rule::LayerRule;
 pub use crate::layout::*;
 pub use crate::misc::*;
@@ -884,6 +886,14 @@ mod tests {
                     color "rgb(255, 200, 127)"
                     gradient from="rgba(10, 20, 30, 1.0)" to="#0080ffff" relative-to="workspace-view"
                 }
+
+                labels {
+                    text-height 18
+                    font "monospace 10"
+                    inactive-dim 0.5
+                    vertical-text "rotated"
+                    replace-tab-indicator
+                }
             }
 
             spawn-at-startup "alacritty" "-e" "fish"
@@ -970,6 +980,14 @@ mod tests {
                 tab-indicator {
                     active-color "#f00"
                 }
+
+                label "env" {
+                    side "left"
+                    color "#c03030"
+                    text "PROD"
+                    priority -1
+                }
+                label "project" { color "blue"; }
             }
 
             layer-rule {
@@ -1480,6 +1498,15 @@ mod tests {
                         },
                     ),
                 },
+                labels: Labels {
+                    text_height: 18.0,
+                    color_only_height: 4.0,
+                    font: "monospace 10",
+                    inactive_dim: 0.5,
+                    inactive_desaturate: 0.4,
+                    vertical_text: Rotated,
+                    replace_tab_indicator: true,
+                },
                 preset_column_widths: [
                     Proportion(
                         0.25,
@@ -1956,6 +1983,34 @@ mod tests {
                             saturation: None,
                         },
                     },
+                    labels: [
+                        Label {
+                            key: "env",
+                            side: Left,
+                            color: Color {
+                                r: 0.7529412,
+                                g: 0.1882353,
+                                b: 0.1882353,
+                                a: 1.0,
+                            },
+                            text: Some(
+                                "PROD",
+                            ),
+                            priority: -1,
+                        },
+                        Label {
+                            key: "project",
+                            side: Top,
+                            color: Color {
+                                r: 0.0,
+                                g: 0.0,
+                                b: 1.0,
+                                a: 1.0,
+                            },
+                            text: None,
+                            priority: 0,
+                        },
+                    ],
                 },
             ],
             layer_rules: [

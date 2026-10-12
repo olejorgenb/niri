@@ -1,7 +1,7 @@
 use std::any::Any;
 use std::cmp::min;
 use std::collections::hash_map::Entry;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::time::Duration;
 
 use calloop::timer::{TimeoutAction, Timer};
@@ -671,6 +671,63 @@ impl State {
 
                 self.do_action(bind.action, bind.allow_when_locked);
             }
+        }
+    }
+
+    /// Changes the labels of the window with this id (or the focused window), and relayouts it if
+    /// they changed.
+    fn update_window_labels(
+        &mut self,
+        id: Option<u64>,
+        f: impl FnOnce(&mut crate::window::Mapped) -> bool,
+    ) {
+        let id = match id {
+            Some(id) => id,
+            None => match self.niri.layout.focus() {
+                Some(mapped) => mapped.id().get(),
+                None => return,
+            },
+        };
+
+        // Go through with_windows_mut() to also find a window during an interactive move.
+        let mut f = Some(f);
+        let mut changed = None;
+        self.niri.layout.with_windows_mut(|mapped, _| {
+            if mapped.id().get() == id {
+                if let Some(f) = f.take() {
+                    if f(mapped) {
+                        changed = Some(mapped.window.clone());
+                    }
+                }
+            }
+        });
+
+        if let Some(window) = changed {
+            self.niri.layout.update_window(&window, None);
+            self.niri.queue_redraw_all();
+        }
+    }
+
+    fn update_column_labels(
+        &mut self,
+        id: Option<u64>,
+        f: impl FnOnce(&mut BTreeMap<String, niri_config::Label>) -> bool,
+    ) {
+        let window = match id {
+            Some(id) => self
+                .niri
+                .layout
+                .windows()
+                .find(|(_, mapped)| mapped.id().get() == id)
+                .map(|(_, mapped)| mapped.window.clone()),
+            None => self.niri.layout.focus().map(|mapped| mapped.window.clone()),
+        };
+        let Some(window) = window else {
+            return;
+        };
+
+        if self.niri.layout.update_column_labels(&window, f) {
+            self.niri.queue_redraw_all();
         }
     }
 
@@ -2406,6 +2463,20 @@ impl State {
                     window.set_urgent(false);
                 }
                 self.niri.queue_redraw_all();
+            }
+            Action::SetWindowLabel { id, label } => {
+                self.update_window_labels(id, |mapped| mapped.set_ipc_label(label));
+            }
+            Action::UnsetWindowLabel { id, key } => {
+                self.update_window_labels(id, |mapped| mapped.unset_ipc_label(&key));
+            }
+            Action::SetColumnLabel { id, label } => {
+                self.update_column_labels(id, |labels| {
+                    labels.insert(label.key.clone(), label.clone()) != Some(label)
+                });
+            }
+            Action::UnsetColumnLabel { id, key } => {
+                self.update_column_labels(id, |labels| labels.remove(&key).is_some());
             }
             Action::LoadConfigFile(path) => {
                 if let Some(watcher) = &self.niri.config_file_watcher {

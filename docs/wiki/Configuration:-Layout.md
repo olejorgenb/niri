@@ -88,6 +88,16 @@ layout {
         // gradient from="#ffbb6680" to="#ffc88080" angle=45 relative-to="workspace-view"
     }
 
+    labels {
+        text-height 20
+        color-only-height 4
+        font "sans 11"
+        inactive-dim 0.25
+        inactive-desaturate 0.4
+        vertical-text "stacked"
+        // replace-tab-indicator
+    }
+
     struts {
         // left 64
         // right 64
@@ -498,6 +508,65 @@ layout {
         // off
         color "#ffc87f80"
         gradient from="#ffbb6680" to="#ffc88080" angle=45 relative-to="workspace-view"
+    }
+}
+```
+
+### `labels`
+
+Settings for window labels: colored strips, optionally with text, that niri draws along an edge of a window.
+Labels are set [over IPC](./IPC.md#window-labels) or with the [`label` window rule](./Configuration:-Window-Rules.md#label); this section controls how they look.
+
+Labels sit inside the border and take space from the window, like the border does.
+All labels on the same edge meld into one strip, which gets one segment per label.
+Top and bottom strips span the full width of the window; left and right strips fit between them.
+
+`text-height` sets the thickness of an edge that has at least one label with text, in logical pixels.
+`color-only-height` sets the thickness of an edge that only has labels without text.
+So adding the first text label to an edge, or removing the last one, resizes the window, but changing a label's color or text does not.
+
+`font` sets the font for label text, as a [Pango font description](https://docs.gtk.org/Pango/type_func.FontDescription.from_string.html).
+Without a size, the text is sized to fit the strip.
+
+`inactive-dim` and `inactive-desaturate` control how labels of unfocused windows are drawn, from 0 (unchanged) to 1.
+The color is first desaturated, then darkened towards black.
+
+`vertical-text` sets how text is drawn on left and right labels:
+
+- `"stacked"` (the default): one upright character per row, top to bottom.
+- `"rotated"`: the text turned sideways, with the tops of the letters facing out of the window. It reads bottom to top on the left edge, and top to bottom on the right edge.
+
+Text that doesn't fit its segment is cut off at the end.
+
+Labels are hidden for fullscreen and maximized windows.
+
+Collapsed columns and windows (see [`toggle-column-collapsed`](./Configuration:-Key-Bindings.md#toggle-column-collapsed)) show each label as a 6 pixel band of its color, without text, at the end of the title strip.
+A collapsed column stacks them at the bottom, column labels first; a collapsed window puts them side by side at the right end.
+The title keeps its place and ends before the bands.
+
+The same settings apply to [column labels](./IPC.md#column-labels), which sit outside the column's windows.
+Column labels of unfocused columns are drawn like labels of unfocused windows.
+
+`replace-tab-indicator` makes tabbed columns show their windows' labels in place of the [tab indicator](#tab-indicator).
+The column then gets a strip on the tab indicator's side (its `position`) with one segment per tab, equally long.
+Each segment shows all labels of that tab's window on that side, melded like on a window, and a tab whose window has no labels there gets the tab indicator's color.
+The windows' own strips on that side make way for it, and clicking a segment switches to that tab.
+In an unfocused column, the hidden tabs are dimmed twice, so the shown one stands out.
+
+The strip always takes space inside the column, whether or not the tab indicator has `place-within-column`, and it shows even with a single tab.
+`gaps-between-tabs` sets the space between segments.
+A tabbed column where no window has labels on that side keeps its tab indicator.
+
+```kdl
+layout {
+    labels {
+        text-height 24
+        color-only-height 6
+        font "monospace bold 12"
+        inactive-dim 0.4
+        inactive-desaturate 0.6
+        vertical-text "rotated"
+        replace-tab-indicator
     }
 }
 ```
