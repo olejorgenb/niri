@@ -135,6 +135,11 @@ pub struct Mapped {
     /// Used for double-resize-click tracking.
     last_interactive_resize_start: Cell<Option<(Duration, ResizeEdge)>>,
 
+    /// Time of the last click on this window's collapsed-column strip.
+    ///
+    /// Used for double-click-to-restore tracking.
+    last_collapsed_click: Cell<Option<Duration>>,
+
     /// Whether this window is in windowed (fake) fullscreen.
     ///
     /// In this mode, the underlying window is told that it's fullscreen, while keeping it as
@@ -301,6 +306,7 @@ impl Mapped {
             pending_transactions: Vec::new(),
             interactive_resize: None,
             last_interactive_resize_start: Cell::new(None),
+            last_collapsed_click: Cell::new(None),
             is_windowed_fullscreen: false,
             is_pending_windowed_fullscreen: false,
             uncommitted_windowed_fullscreen: Vec::new(),
@@ -495,6 +501,10 @@ impl Mapped {
         &self.last_interactive_resize_start
     }
 
+    pub fn last_collapsed_click(&self) -> &Cell<Option<Duration>> {
+        &self.last_collapsed_click
+    }
+
     pub fn render_for_screen_cast<R: NiriRenderer>(
         &self,
         renderer: &mut R,
@@ -621,6 +631,10 @@ impl Drop for Mapped {
 
 impl LayoutElement for Mapped {
     type Id = Window;
+
+    fn title(&self) -> String {
+        with_toplevel_role(self.toplevel(), |role| role.title.clone()).unwrap_or_default()
+    }
 
     fn id(&self) -> &Self::Id {
         &self.window

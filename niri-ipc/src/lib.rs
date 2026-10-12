@@ -515,6 +515,11 @@ pub enum Action {
     SwapWindowRight {},
     /// Swap focused window with one to the left.
     SwapWindowLeft {},
+    /// Collapse or restore a normal single-window column without resizing its client.
+    ToggleColumnCollapsed {},
+    /// Collapse the focused window into a title row within its column, or restore it, without
+    /// resizing its client.
+    ToggleWindowCollapsed {},
     /// Toggle the focused column between normal and tabbed display.
     ToggleColumnTabbedDisplay {},
     /// Set the display mode of the focused column.
@@ -1463,6 +1468,12 @@ pub struct Timestamp {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct WindowLayout {
+    /// Whether the containing column is represented by a title strip.
+    #[serde(default)]
+    pub is_column_collapsed: bool,
+    /// Whether the window is represented by a title row within its column.
+    #[serde(default)]
+    pub is_window_collapsed: bool,
     /// Location of a tiled window within a workspace: (column index, tile index in column).
     ///
     /// The indices are 1-based, i.e. the leftmost column is at index 1 and the topmost tile in a

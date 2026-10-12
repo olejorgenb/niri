@@ -11,6 +11,7 @@ use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::utils::{Logical, Point, Rectangle, Scale, Serial, Size};
 
 use super::closing_window::{ClosingWindow, ClosingWindowRenderElement};
+use super::collapsed_column::{CollapsedStrip, COLLAPSED_HEIGHT, COLLAPSED_WIDTH};
 use super::monitor::InsertPosition;
 use super::tab_indicator::{TabIndicator, TabIndicatorRenderElement, TabInfo};
 use super::tile::{Tile, TileRenderElement, TileRenderSnapshot};
@@ -20,6 +21,7 @@ use crate::animation::{Animation, Clock};
 use crate::input::swipe_tracker::SwipeTracker;
 use crate::layout::SizingMode;
 use crate::niri_render_elements;
+use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
 use crate::render_helpers::renderer::NiriRenderer;
 use crate::render_helpers::xray::XrayPos;
 use crate::render_helpers::RenderCtx;
@@ -99,6 +101,7 @@ niri_render_elements! {
         Tile = TileRenderElement<R>,
         ClosingWindow = ClosingWindowRenderElement,
         TabIndicator = TabIndicatorRenderElement,
+        Collapsed = PrimaryGpuTextureRenderElement,
     }
 }
 
@@ -144,6 +147,9 @@ pub(super) struct ViewGesture {
 
 #[derive(Debug)]
 pub struct Column<W: LayoutElement> {
+    /// Presentation state; normal tile and client sizes remain intact.
+    collapsed: bool,
+    collapsed_strip: CollapsedStrip,
     /// Tiles in this column.
     ///
     /// Must be non-empty.
@@ -229,6 +235,11 @@ struct TileData {
 
     /// Cached whether the tile is being interactively resized by its left edge.
     interactively_resizing_by_left_edge: bool,
+
+    /// Whether the tile is shown as a title row; its window keeps its normal size.
+    ///
+    /// Presentation state of the column, so it is dropped when the tile leaves the column.
+    collapsed: bool,
 }
 
 /// Width of a column.
@@ -1133,6 +1144,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             }
         }
 
+        column.ensure_expanded_tile();
         column.update_tile_sizes_with_transaction(true, transaction);
         self.data[column_idx].update(column);
         let offset = prev_width - column.width();
@@ -1447,15 +1459,50 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         (from_view_offset - new_view_offset).abs() / self.working_area.size.w
     }
 
-    pub fn activate_window(&mut self, window: &W::Id) -> bool {
+    /// Slides the columns that an instant width change of `col_idx` would make jump, the same way
+    /// as when adding a wider tile to a column.
+    fn animate_move_for_width_change(&mut self, col_idx: usize, prev_width: f64) {
+        let offset = self.data[col_idx].width - prev_width;
+        if offset == 0. {
+            return;
+        }
+
+        if self.active_column_idx <= col_idx {
+            for col in &mut self.columns[col_idx + 1..] {
+                col.animate_move_from(-offset);
+            }
+        } else {
+            for col in &mut self.columns[..=col_idx] {
+                col.animate_move_from(offset);
+            }
+        }
+    }
+
+    /// Activates the window; `restore` also restores it or its column if collapsed.
+    pub fn activate_window(&mut self, window: &W::Id, restore: bool) -> bool {
         let column_idx = self.columns.iter().position(|col| col.contains(window));
         let Some(column_idx) = column_idx else {
             return false;
         };
         let column = &mut self.columns[column_idx];
 
+        let was_collapsed = restore && column.collapsed;
+        if was_collapsed {
+            column.collapsed = false;
+            column.update_tile_sizes(false);
+        }
+        if restore {
+            let tile_idx = column.position(window).unwrap();
+            column.set_tile_collapsed_animated(tile_idx, false);
+        }
         column.activate_window(window);
+        let prev_width = self.data[column_idx].width;
+        self.data[column_idx].update(&self.columns[column_idx]);
+        self.animate_move_for_width_change(column_idx, prev_width);
         self.activate_column(column_idx);
+        if was_collapsed {
+            self.animate_view_offset_to_column(None, column_idx, None);
+        }
 
         true
     }
@@ -1466,6 +1513,9 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         window: &W::Id,
         blocker: TransactionBlocker,
     ) {
+        if self.is_window_collapsed(window) {
+            return;
+        }
         let (tile, mut tile_pos) = self
             .tiles_with_render_positions_mut(false)
             .find(|(tile, _)| tile.window().id() == window)
@@ -1500,6 +1550,11 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         tile_pos.x += self.view_pos();
 
         if col_idx < self.active_column_idx {
+            let keeps_expanded_tile = col
+                .data
+                .iter()
+                .enumerate()
+                .any(|(idx, data)| idx != tile_idx && !data.collapsed);
             let offset = if removing_last {
                 self.column_x(col_idx + 1) - self.column_x(col_idx)
             } else {
@@ -1509,7 +1564,9 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                         .iter()
                         .enumerate()
                         .filter_map(|(idx, data)| {
-                            (idx != tile_idx).then_some(NotNan::new(data.size.w).unwrap())
+                            // Removing the last expanded tile restores a collapsed one.
+                            let counts = !data.collapsed || !keeps_expanded_tile;
+                            (idx != tile_idx && counts).then_some(NotNan::new(data.size.w).unwrap())
                         })
                         .max()
                         .map(NotNan::into_inner)
@@ -2294,6 +2351,56 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         self.activate_column(target_column_idx);
     }
 
+    /// Whether the window is hidden behind its column's strip or its own title row.
+    pub fn is_window_collapsed(&self, window: &W::Id) -> bool {
+        self.columns.iter().any(|col| {
+            col.position(window)
+                .is_some_and(|idx| col.collapsed || col.is_tile_collapsed(idx))
+        })
+    }
+
+    pub fn toggle_window_collapsed(&mut self) {
+        let Some(col) = self.columns.get_mut(self.active_column_idx) else {
+            return;
+        };
+        let tile_idx = col.active_tile_idx;
+        let collapse = !col.is_tile_collapsed(tile_idx);
+        if collapse && !col.can_collapse_active_tile() {
+            return;
+        }
+        cancel_resize_for_column(&mut self.interactive_resize, col);
+        col.set_tile_collapsed_animated(tile_idx, collapse);
+        // The collapsed row follows the other tiles' width, which can shrink the column.
+        let prev_width = self.data[self.active_column_idx].width;
+        self.data[self.active_column_idx].update(col);
+        self.animate_move_for_width_change(self.active_column_idx, prev_width);
+    }
+
+    pub fn toggle_column_collapsed(&mut self) {
+        let Some(col) = self.columns.get_mut(self.active_column_idx) else {
+            return;
+        };
+        if !col.collapsed
+            && (col.tiles.len() != 1
+                || col.display_mode != ColumnDisplay::Normal
+                || !col.sizing_mode().is_normal()
+                || !col.pending_sizing_mode().is_normal())
+        {
+            return;
+        }
+        cancel_resize_for_column(&mut self.interactive_resize, col);
+        col.collapsed = !col.collapsed;
+        // Collapse never requests a client resize. On restore, reconcile any
+        // output or configuration changes deferred while collapsed.
+        if !col.collapsed {
+            col.update_tile_sizes(false);
+        }
+        let prev_width = self.data[self.active_column_idx].width;
+        self.data[self.active_column_idx].update(col);
+        self.animate_move_for_width_change(self.active_column_idx, prev_width);
+        self.animate_view_offset_to_column(None, self.active_column_idx, None);
+    }
+
     pub fn toggle_column_tabbed_display(&mut self) {
         if self.columns.is_empty() {
             return;
@@ -2563,6 +2670,15 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                     let layout = WindowLayout {
                         // Our indices are 1-based, consistent with the actions.
                         pos_in_scrolling_layout: Some((col_idx + 1, tile_idx + 1)),
+                        is_column_collapsed: col.collapsed,
+                        is_window_collapsed: col.is_tile_collapsed(tile_idx),
+                        tile_size: if col.collapsed {
+                            (COLLAPSED_WIDTH, col.collapsed_height())
+                        } else if col.is_tile_collapsed(tile_idx) {
+                            col.collapsed_row_size().into()
+                        } else {
+                            tile.tile_size().into()
+                        },
                         ..tile.ipc_layout_template()
                     };
                     (tile, layout)
@@ -2689,7 +2805,13 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         let (tile, tile_off) = col.tiles().nth(col.active_tile_idx).unwrap();
 
         let tile_pos = view_off + tile_off;
-        let tile_size = tile.tile_size();
+        let tile_size = if col.collapsed {
+            Size::from((COLLAPSED_WIDTH, col.collapsed_height()))
+        } else if col.is_tile_collapsed(col.active_tile_idx) {
+            col.collapsed_row_size()
+        } else {
+            tile.tile_size()
+        };
         let tile_rect = Rectangle::new(tile_pos, tile_size);
 
         let view = Rectangle::from_size(self.view_size);
@@ -2867,7 +2989,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         }
 
         let col = &mut self.columns[self.active_column_idx];
-        if !col.pending_sizing_mode().is_normal() || col.is_full_width {
+        if !col.pending_sizing_mode().is_normal() || col.is_full_width || col.collapsed {
             return;
         }
 
@@ -2968,7 +3090,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         }
 
         let right_col = &self.columns[right_idx];
-        if !right_col.pending_sizing_mode().is_normal() {
+        if !right_col.pending_sizing_mode().is_normal() || right_col.collapsed {
             return;
         }
 
@@ -3005,7 +3127,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         let left_idx = self.active_column_idx - 1;
 
         let left_col = &self.columns[left_idx];
-        if !left_col.pending_sizing_mode().is_normal() {
+        if !left_col.pending_sizing_mode().is_normal() || left_col.collapsed {
             return;
         }
 
@@ -3139,6 +3261,30 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             let col_off = Point::from((col_x, 0.));
             let col_render_off = col.render_offset();
 
+            if col.collapsed {
+                let pos = view_off + col_off + col_render_off + col.tiles_origin();
+                let pos = pos.to_physical_precise_round(scale).to_logical(scale);
+                let win = col.tiles[0].window();
+                let title = if ctx.target.should_block_out(win.rules().block_out_from) {
+                    String::new()
+                } else {
+                    win.title()
+                };
+                let size = Size::from((COLLAPSED_WIDTH, col.collapsed_height()));
+                if let Some(elem) = col.collapsed_strip.render(
+                    ctx.as_gles().renderer,
+                    pos,
+                    size,
+                    self.scale,
+                    focus_ring && first,
+                    &title,
+                ) {
+                    push(elem.into());
+                }
+                first = false;
+                continue;
+            }
+
             // Draw the tab indicator on top.
             {
                 let pos = view_off + col_off + col_render_off;
@@ -3158,6 +3304,26 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                 // For the active tile (which comes first), draw the focus ring.
                 let focus_ring = focus_ring && first;
                 first = false;
+
+                if col.is_tile_collapsed_ref(tile) {
+                    let win = tile.window();
+                    let title = if ctx.target.should_block_out(win.rules().block_out_from) {
+                        String::new()
+                    } else {
+                        win.title()
+                    };
+                    if let Some(elem) = tile.collapsed_row.render(
+                        ctx.as_gles().renderer,
+                        tile_pos,
+                        col.collapsed_row_size(),
+                        self.scale,
+                        focus_ring,
+                        &title,
+                    ) {
+                        push(elem.into());
+                    }
+                    continue;
+                }
 
                 // In the scrolling layout, we currently use visible only for hidden tabs in the
                 // tabbed mode. We want to animate their opacity when going in and out of tabbed
@@ -3185,6 +3351,26 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             let col_off = Point::from((col_x, 0.));
             let col_render_off = col.render_offset();
 
+            if col.collapsed {
+                let origin = view_off + col_off + col_render_off + col.tiles_origin();
+                let origin = origin.to_physical_precise_round(scale).to_logical(scale);
+                if Rectangle::new(
+                    origin,
+                    Size::from((COLLAPSED_WIDTH, col.collapsed_height())),
+                )
+                .contains(pos)
+                {
+                    // Like tabs, strips must not restore on focus-follows-mouse.
+                    return Some((
+                        col.tiles[0].window(),
+                        HitType::Activate {
+                            is_tab_indicator: true,
+                        },
+                    ));
+                }
+                continue;
+            }
+
             // Hit the tab indicator.
             if col.display_mode == ColumnDisplay::Tabbed && col.sizing_mode().is_normal() {
                 let col_pos = view_off + col_off + col_render_off;
@@ -3204,7 +3390,8 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             }
 
             for (tile, tile_off, visible) in col.tiles_in_render_order() {
-                if !visible {
+                let collapsed = col.is_tile_collapsed_ref(tile);
+                if !visible && !collapsed {
                     continue;
                 }
 
@@ -3212,6 +3399,17 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                     view_off + col_off + col_render_off + tile_off + tile.render_offset();
                 // Round to physical pixels.
                 let tile_pos = tile_pos.to_physical_precise_round(scale).to_logical(scale);
+
+                if collapsed {
+                    if Rectangle::new(tile_pos, col.collapsed_row_size()).contains(pos) {
+                        // Like strips, rows must not restore on focus-follows-mouse.
+                        let hit = HitType::Activate {
+                            is_tab_indicator: true,
+                        };
+                        return Some((tile.window(), hit));
+                    }
+                    continue;
+                }
 
                 if let Some(rv) = HitType::hit_tile(tile, tile_pos, pos) {
                     return Some(rv);
@@ -3738,7 +3936,10 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             .find(|col| col.contains(&window))
             .unwrap();
 
-        if !col.pending_sizing_mode().is_normal() {
+        if col.collapsed
+            || col.is_tile_collapsed(col.position(&window).unwrap())
+            || !col.pending_sizing_mode().is_normal()
+        {
             return false;
         }
 
@@ -3895,7 +4096,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                     // animations when switching tabs.
                     active &= active_in_column || is_tabbed;
                 }
-                win.set_activated(active);
+                win.set_activated(active && !col.collapsed && !col.data[tile_idx].collapsed);
 
                 win.set_interactive_resize(col_resize_data);
 
@@ -4108,6 +4309,7 @@ impl TileData {
             height,
             size: Size::default(),
             interactively_resizing_by_left_edge: false,
+            collapsed: false,
         };
         rv.update(tile);
         rv
@@ -4115,6 +4317,10 @@ impl TileData {
 
     pub fn update<W: LayoutElement>(&mut self, tile: &Tile<W>) {
         self.size = tile.tile_size();
+        if self.collapsed {
+            // The row spans the column's width, which is computed from the expanded tiles.
+            self.size.h = COLLAPSED_HEIGHT;
+        }
         self.interactively_resizing_by_left_edge = tile
             .window()
             .interactive_resize_data()
@@ -4183,6 +4389,8 @@ impl<W: LayoutElement> Column<W> {
             is_pending_fullscreen: false,
             display_mode,
             tab_indicator: TabIndicator::new(options.layout.tab_indicator),
+            collapsed: false,
+            collapsed_strip: CollapsedStrip::default(),
             move_animation: None,
             view_size,
             working_area,
@@ -4508,6 +4716,8 @@ impl<W: LayoutElement> Column<W> {
     }
 
     fn add_tile_at(&mut self, idx: usize, mut tile: Tile<W>) {
+        // Multi-window collapsed columns are not supported yet.
+        self.collapsed = false;
         tile.update_config(self.view_size, self.scale, self.options.clone());
 
         // Inserting a tile pushes down all tiles below it, but also in always-centering mode it
@@ -4629,6 +4839,9 @@ impl<W: LayoutElement> Column<W> {
     }
 
     fn update_tile_sizes_with_transaction(&mut self, animate: bool, transaction: Transaction) {
+        if self.collapsed {
+            return;
+        }
         let sizing_mode = self.pending_sizing_mode();
         if matches!(sizing_mode, SizingMode::Fullscreen | SizingMode::Maximized) {
             for (tile_idx, tile) in self.tiles.iter_mut().enumerate() {
@@ -4667,15 +4880,20 @@ impl<W: LayoutElement> Column<W> {
             .map(Tile::max_size_nonfullscreen)
             .collect();
 
+        // Collapsed tiles keep their client size, so they neither constrain nor receive the
+        // column width and height.
+        let collapsed: Vec<_> = self.data.iter().map(|data| data.collapsed).collect();
+
         // Compute the column width.
-        let min_width = min_size
-            .iter()
-            .map(|size| NotNan::new(size.w).unwrap())
+        let min_width = zip(&min_size, &collapsed)
+            .filter(|(_, collapsed)| !**collapsed)
+            .map(|(size, _)| NotNan::new(size.w).unwrap())
             .max()
             .map(NotNan::into_inner)
             .unwrap();
-        let max_width = max_size
-            .iter()
+        let max_width = zip(&max_size, &collapsed)
+            .filter(|(_, collapsed)| !**collapsed)
+            .map(|(size, _)| size)
             .filter_map(|size| {
                 let w = size.w;
                 if w == 0. {
@@ -4706,16 +4924,21 @@ impl<W: LayoutElement> Column<W> {
         // to other windows' min sizes.
         let mut max_non_auto_window_height = None;
         if self.tiles.len() > 1 && !is_tabbed {
-            if let Some(non_auto_idx) = self
-                .data
-                .iter()
-                .position(|data| !matches!(data.height, WindowHeight::Auto { .. }))
-            {
+            if let Some(non_auto_idx) = self.data.iter().position(|data| {
+                !data.collapsed && !matches!(data.height, WindowHeight::Auto { .. })
+            }) {
                 let min_height_taken = min_size
                     .iter()
                     .enumerate()
                     .filter(|(idx, _)| *idx != non_auto_idx)
-                    .map(|(_, min_size)| min_size.h + self.options.layout.gaps)
+                    .map(|(idx, min_size)| {
+                        let h = if collapsed[idx] {
+                            COLLAPSED_HEIGHT
+                        } else {
+                            min_size.h
+                        };
+                        h + self.options.layout.gaps
+                    })
                     .sum::<f64>();
 
                 let tile = &self.tiles[non_auto_idx];
@@ -4727,9 +4950,19 @@ impl<W: LayoutElement> Column<W> {
             }
         }
 
+        // The expanded tiles fill the column even if the only automatic one collapsed. Their stored
+        // heights are kept for when it is restored.
+        let fill_with_expanded = collapsed.contains(&true)
+            && !self
+                .data
+                .iter()
+                .any(|data| !data.collapsed && matches!(data.height, WindowHeight::Auto { .. }));
+
         // Compute the tile heights. Start by converting window heights to tile heights.
         let mut heights = zip(&self.tiles, &self.data)
             .map(|(tile, data)| match data.height {
+                _ if data.collapsed => WindowHeight::Fixed(COLLAPSED_HEIGHT),
+                _ if fill_with_expanded && !is_tabbed => WindowHeight::auto_1(),
                 auto @ WindowHeight::Auto { .. } => auto,
                 WindowHeight::Fixed(height) => {
                     let mut window_height = height.round().max(1.);
@@ -4797,7 +5030,17 @@ impl<W: LayoutElement> Column<W> {
         let mut auto_tiles_left = self.tiles.len();
 
         // Subtract all fixed-height tiles.
-        for (h, (min_size, max_size)) in zip(&mut heights, zip(&min_size, &max_size)) {
+        for ((h, (min_size, max_size)), collapsed) in
+            zip(zip(&mut heights, zip(&min_size, &max_size)), &collapsed)
+        {
+            if *collapsed {
+                if let WindowHeight::Fixed(h) = h {
+                    height_left -= *h;
+                }
+                auto_tiles_left -= 1;
+                continue;
+            }
+
             // Check if the tile has an exact height constraint.
             if min_size.h == max_size.h {
                 *h = WindowHeight::Fixed(min_size.h);
@@ -4907,6 +5150,9 @@ impl<W: LayoutElement> Column<W> {
             let WindowHeight::Fixed(height) = h else {
                 unreachable!()
             };
+            if collapsed[tile_idx] {
+                continue;
+            }
 
             let size = Size::from((width, height));
 
@@ -4922,14 +5168,107 @@ impl<W: LayoutElement> Column<W> {
         }
     }
 
-    fn width(&self) -> f64 {
-        let mut tiles_width = self
-            .data
+    /// Width of the widest expanded tile; collapsed rows follow it rather than their windows.
+    fn tiles_width(&self) -> f64 {
+        self.data
             .iter()
+            .filter(|data| !data.collapsed)
             .map(|data| NotNan::new(data.size.w).unwrap())
             .max()
             .map(NotNan::into_inner)
-            .unwrap();
+            .unwrap_or(0.)
+    }
+
+    fn collapsed_row_size(&self) -> Size<f64, Logical> {
+        Size::from((self.tiles_width(), COLLAPSED_HEIGHT))
+    }
+
+    fn is_tile_collapsed(&self, tile_idx: usize) -> bool {
+        self.data[tile_idx].collapsed
+    }
+
+    fn is_tile_collapsed_ref(&self, tile: &Tile<W>) -> bool {
+        self.position(tile.window().id())
+            .is_some_and(|idx| self.is_tile_collapsed(idx))
+    }
+
+    /// Whether the active tile can collapse into a row: a column must keep an expanded tile.
+    fn can_collapse_active_tile(&self) -> bool {
+        !self.collapsed
+            && self.display_mode == ColumnDisplay::Normal
+            && self.sizing_mode().is_normal()
+            && self.pending_sizing_mode().is_normal()
+            && self
+                .data
+                .iter()
+                .enumerate()
+                .any(|(idx, data)| idx != self.active_tile_idx && !data.collapsed)
+    }
+
+    /// Sets whether a tile is collapsed, returning whether it changed.
+    ///
+    /// Callers update tile sizes afterwards: collapsing never requests a client resize, and
+    /// restoring reconciles changes made while collapsed.
+    fn set_tile_collapsed(&mut self, tile_idx: usize, collapsed: bool) -> bool {
+        let data = &mut self.data[tile_idx];
+        if data.collapsed == collapsed {
+            return false;
+        }
+        data.collapsed = collapsed;
+        data.update(&self.tiles[tile_idx]);
+        true
+    }
+
+    /// Collapses or restores a tile, sliding the other tiles into place instead of jumping.
+    fn set_tile_collapsed_animated(&mut self, tile_idx: usize, collapsed: bool) {
+        let prev_offsets: Vec<_> = self.tile_offsets().take(self.tiles.len()).collect();
+        if !self.set_tile_collapsed(tile_idx, collapsed) {
+            return;
+        }
+        self.update_tile_sizes(true);
+        for ((tile, offset), prev) in zip(self.tiles_mut(), prev_offsets) {
+            tile.animate_move_from(prev - offset);
+        }
+    }
+
+    /// Restores all collapsed tiles, returning whether any changed.
+    fn expand_all_tiles(&mut self) -> bool {
+        let mut changed = false;
+        for idx in 0..self.tiles.len() {
+            changed |= self.set_tile_collapsed(idx, false);
+        }
+        changed
+    }
+
+    /// Restores the column and all its tiles, ahead of a sizing mode that has no collapsed form.
+    ///
+    /// Updates tile sizes if a tile was restored. Restoring the column itself changes its width,
+    /// which the caller must pick up.
+    fn restore_all(&mut self) {
+        self.collapsed = false;
+        if self.expand_all_tiles() {
+            self.update_tile_sizes(true);
+        }
+    }
+
+    /// Restores the active tile if the column no longer has an expanded one.
+    fn ensure_expanded_tile(&mut self) {
+        if self.data.iter().all(|data| data.collapsed) {
+            self.set_tile_collapsed(self.active_tile_idx, false);
+        }
+    }
+
+    fn collapsed_height(&self) -> f64 {
+        // The strip starts below the top gap (see tiles_origin()); keep the bottom gap too.
+        let max = self.working_area.size.h - self.options.layout.gaps * 2.;
+        self.data[0].size.h.min(max).max(1.)
+    }
+
+    fn width(&self) -> f64 {
+        if self.collapsed {
+            return COLLAPSED_WIDTH;
+        }
+        let mut tiles_width = self.tiles_width();
 
         if self.display_mode == ColumnDisplay::Tabbed && self.sizing_mode().is_normal() {
             let extra_size = self.tab_indicator.extra_size(self.tiles.len(), self.scale);
@@ -5007,6 +5346,11 @@ impl<W: LayoutElement> Column<W> {
     }
 
     fn toggle_width(&mut self, tile_idx: Option<usize>, forwards: bool) {
+        // Size changes to a collapsed column would only become visible on restore.
+        if self.collapsed {
+            return;
+        }
+
         let tile_idx = tile_idx.unwrap_or(self.active_tile_idx);
 
         let preset_idx = if self.is_full_width || self.is_pending_maximized {
@@ -5058,6 +5402,10 @@ impl<W: LayoutElement> Column<W> {
     }
 
     fn toggle_full_width(&mut self) {
+        if self.collapsed {
+            return;
+        }
+
         if self.is_pending_maximized {
             // Treat it as unmaximize.
             self.is_pending_maximized = false;
@@ -5070,6 +5418,10 @@ impl<W: LayoutElement> Column<W> {
     }
 
     fn set_column_width(&mut self, change: SizeChange, tile_idx: Option<usize>, animate: bool) {
+        if self.collapsed {
+            return;
+        }
+
         let current = if self.is_full_width || self.is_pending_maximized {
             ColumnWidth::Proportion(1.)
         } else {
@@ -5125,7 +5477,14 @@ impl<W: LayoutElement> Column<W> {
     }
 
     fn set_window_height(&mut self, change: SizeChange, tile_idx: Option<usize>, animate: bool) {
+        if self.collapsed {
+            return;
+        }
+
         let tile_idx = tile_idx.unwrap_or(self.active_tile_idx);
+        if self.is_tile_collapsed(tile_idx) {
+            return;
+        }
 
         // Start by converting all heights to automatic, since only one window in the column can be
         // non-auto-height. If the current tile is already non-auto, however, we can skip that
@@ -5175,11 +5534,17 @@ impl<W: LayoutElement> Column<W> {
         let min_height_taken = if self.display_mode == ColumnDisplay::Tabbed {
             0.
         } else {
-            self.tiles
-                .iter()
+            zip(&self.tiles, &self.data)
                 .enumerate()
                 .filter(|(idx, _)| *idx != tile_idx)
-                .map(|(_, tile)| f64::max(1., tile.min_size_nonfullscreen().h) + gaps)
+                .map(|(_, (tile, data))| {
+                    let h = if data.collapsed {
+                        COLLAPSED_HEIGHT
+                    } else {
+                        f64::max(1., tile.min_size_nonfullscreen().h)
+                    };
+                    h + gaps
+                })
                 .sum::<f64>()
         };
         let height_left = working_size - extra_size - gaps - min_height_taken - gaps;
@@ -5204,6 +5569,10 @@ impl<W: LayoutElement> Column<W> {
     }
 
     fn reset_window_height(&mut self, tile_idx: Option<usize>) {
+        if self.collapsed {
+            return;
+        }
+
         if self.display_mode == ColumnDisplay::Tabbed {
             // When tabbed, reset window height should work on any window, not just the fixed-size
             // one.
@@ -5212,6 +5581,9 @@ impl<W: LayoutElement> Column<W> {
             }
         } else {
             let tile_idx = tile_idx.unwrap_or(self.active_tile_idx);
+            if self.is_tile_collapsed(tile_idx) {
+                return;
+            }
             self.data[tile_idx].height = WindowHeight::auto_1();
         }
 
@@ -5219,7 +5591,14 @@ impl<W: LayoutElement> Column<W> {
     }
 
     fn toggle_window_height(&mut self, tile_idx: Option<usize>, forwards: bool) {
+        if self.collapsed {
+            return;
+        }
+
         let tile_idx = tile_idx.unwrap_or(self.active_tile_idx);
+        if self.is_tile_collapsed(tile_idx) {
+            return;
+        }
 
         // Start by converting all heights to automatic, since only one window in the column can be
         // non-auto-height. If the current tile is already non-auto, however, we can skip that
@@ -5296,6 +5675,7 @@ impl<W: LayoutElement> Column<W> {
     }
 
     fn set_fullscreen(&mut self, is_fullscreen: bool) {
+        self.restore_all();
         if self.is_pending_fullscreen == is_fullscreen {
             return;
         }
@@ -5309,6 +5689,7 @@ impl<W: LayoutElement> Column<W> {
     }
 
     fn set_maximized(&mut self, maximize: bool) {
+        self.restore_all();
         if self.is_pending_maximized == maximize {
             return;
         }
@@ -5322,6 +5703,11 @@ impl<W: LayoutElement> Column<W> {
     }
 
     fn set_column_display(&mut self, display: ColumnDisplay) {
+        self.collapsed = false;
+        // Tabs have no room for title rows.
+        if display == ColumnDisplay::Tabbed && self.expand_all_tiles() {
+            self.update_tile_sizes(true);
+        }
         if self.display_mode == display {
             return;
         }
@@ -5416,13 +5802,7 @@ impl<W: LayoutElement> Column<W> {
         let tabbed = self.display_mode == ColumnDisplay::Tabbed;
 
         // Does not include extra size from the tab indicator.
-        let tiles_width = self
-            .data
-            .iter()
-            .map(|data| NotNan::new(data.size.w).unwrap())
-            .max()
-            .map(NotNan::into_inner)
-            .unwrap_or(0.);
+        let tiles_width = self.tiles_width();
 
         let mut origin = self.tiles_origin();
 
@@ -5431,13 +5811,16 @@ impl<W: LayoutElement> Column<W> {
             height: WindowHeight::auto_1(),
             size: Size::default(),
             interactively_resizing_by_left_edge: false,
+            collapsed: false,
         };
         let data = data.chain(iter::once(dummy));
 
         data.map(move |data| {
             let mut pos = origin;
 
-            if center {
+            if data.collapsed {
+                // Collapsed rows span the whole column.
+            } else if center {
                 pos.x += (tiles_width - data.size.w) / 2.;
             } else if data.interactively_resizing_by_left_edge {
                 pos.x += tiles_width - data.size.w;
@@ -5490,11 +5873,15 @@ impl<W: LayoutElement> Column<W> {
         let (first, rest) = self.tiles.split_at(self.active_tile_idx);
         let (active, rest) = rest.split_at(1);
 
-        let active = active.iter().map(|tile| (tile, true));
+        let (first_data, rest_data) = self.data.split_at(self.active_tile_idx);
+        let (active_data, rest_data) = rest_data.split_at(1);
 
-        let rest_visible = self.display_mode != ColumnDisplay::Tabbed;
-        let rest = first.iter().chain(rest);
-        let rest = rest.map(move |tile| (tile, rest_visible));
+        let active =
+            zip(active, active_data).map(|(tile, data)| (tile, !self.collapsed && !data.collapsed));
+
+        let rest_visible = !self.collapsed && self.display_mode != ColumnDisplay::Tabbed;
+        let rest = zip(first.iter().chain(rest), first_data.iter().chain(rest_data));
+        let rest = rest.map(move |(tile, data)| (tile, rest_visible && !data.collapsed));
 
         let tiles = active.chain(rest);
         zip(tiles, offsets).map(|((tile, visible), pos)| (tile, pos, visible))
@@ -5567,6 +5954,20 @@ impl<W: LayoutElement> Column<W> {
     #[cfg(test)]
     fn verify_invariants(&self) {
         assert!(!self.tiles.is_empty(), "columns can't be empty");
+        if self.collapsed {
+            assert_eq!(self.tiles.len(), 1);
+            assert_eq!(self.display_mode, ColumnDisplay::Normal);
+            assert!(self.pending_sizing_mode().is_normal());
+        }
+        if self.data.iter().any(|data| data.collapsed) {
+            assert!(!self.collapsed);
+            assert_eq!(self.display_mode, ColumnDisplay::Normal);
+            assert!(self.pending_sizing_mode().is_normal());
+            assert!(
+                self.data.iter().any(|data| !data.collapsed),
+                "a column must keep an expanded tile"
+            );
+        }
         assert!(self.active_tile_idx < self.tiles.len());
         assert_eq!(self.tiles.len(), self.data.len());
 
@@ -5624,12 +6025,19 @@ impl<W: LayoutElement> Column<W> {
                 assert!(self.options.layout.preset_window_heights.len() > idx);
             }
 
+            if data.collapsed {
+                total_height += COLLAPSED_HEIGHT;
+                total_min_height += COLLAPSED_HEIGHT;
+                continue;
+            }
+
             let requested_size = tile.window().requested_size().unwrap();
             let requested_tile_height =
                 tile.tile_height_for_window_height(f64::from(requested_size.h));
             let min_tile_height = f64::max(1., tile.min_size_nonfullscreen().h);
 
-            if !is_tabbed
+            if !self.collapsed
+                && !is_tabbed
                 && self.pending_sizing_mode().is_normal()
                 && self.scale.round() == self.scale
                 && working_size.h.round() == working_size.h

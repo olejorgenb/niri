@@ -81,6 +81,8 @@ fn build_ui(app: &adw::Application) {
         anim_adjustment: anim_adjustment.clone(),
     };
 
+    s.add(Layout::collapse_column, "Layout - Collapse Column");
+    s.add(Layout::collapse_window, "Layout - Collapse Window");
     s.add(Window::freeform, "Freeform Window");
     s.add(Window::fixed_size, "Fixed Size Window");
     s.add(

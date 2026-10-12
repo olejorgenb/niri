@@ -76,6 +76,7 @@ use crate::utils::{
 use crate::window::ResolvedWindowRules;
 
 pub mod closing_window;
+mod collapsed_column;
 pub mod floating;
 pub mod focus_ring;
 pub mod insert_hint_element;
@@ -134,6 +135,11 @@ pub trait LayoutElement {
 
     /// Unique ID of this element.
     fn id(&self) -> &Self::Id;
+
+    /// Title for compositor-owned window representations.
+    fn title(&self) -> String {
+        String::new()
+    }
 
     /// Updates the config for the element.
     fn update_config(&mut self, blur_config: niri_config::Blur) {
@@ -1524,42 +1530,23 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn activate_window(&mut self, window: &W::Id) {
-        if let Some(InteractiveMoveState::Moving(move_)) = &self.interactive_move {
-            if move_.tile.window().id() == window {
-                return;
-            }
-        }
+        self.activate_window_with(window, Workspace::activate_window);
+    }
 
-        let MonitorSet::Normal {
-            monitors,
-            active_monitor_idx,
-            ..
-        } = &mut self.monitor_set
-        else {
-            return;
-        };
-
-        for (monitor_idx, mon) in monitors.iter_mut().enumerate() {
-            for (workspace_idx, ws) in mon.workspaces.iter_mut().enumerate() {
-                if ws.activate_window(window) {
-                    *active_monitor_idx = monitor_idx;
-
-                    // If currently in the middle of a vertical swipe between the target workspace
-                    // and some other, don't switch the workspace.
-                    match &mon.workspace_switch {
-                        Some(WorkspaceSwitch::Gesture(gesture))
-                            if gesture.current_idx.floor() == workspace_idx as f64
-                                || gesture.current_idx.ceil() == workspace_idx as f64 => {}
-                        _ => mon.switch_workspace(workspace_idx),
-                    }
-
-                    return;
-                }
-            }
-        }
+    /// Activates the window but leaves its column collapsed, e.g. for a single click on a strip.
+    pub fn activate_window_without_restoring(&mut self, window: &W::Id) {
+        self.activate_window_with(window, Workspace::activate_window_without_restoring);
     }
 
     pub fn activate_window_without_raising(&mut self, window: &W::Id) {
+        self.activate_window_with(window, Workspace::activate_window_without_raising);
+    }
+
+    fn activate_window_with(
+        &mut self,
+        window: &W::Id,
+        activate: impl Fn(&mut Workspace<W>, &W::Id) -> bool,
+    ) {
         if let Some(InteractiveMoveState::Moving(move_)) = &self.interactive_move {
             if move_.tile.window().id() == window {
                 return;
@@ -1577,7 +1564,7 @@ impl<W: LayoutElement> Layout<W> {
 
         for (monitor_idx, mon) in monitors.iter_mut().enumerate() {
             for (workspace_idx, ws) in mon.workspaces.iter_mut().enumerate() {
-                if ws.activate_window_without_raising(window) {
+                if activate(ws, window) {
                     *active_monitor_idx = monitor_idx;
 
                     // If currently in the middle of a vertical swipe between the target workspace
@@ -2257,6 +2244,29 @@ impl<W: LayoutElement> Layout<W> {
             return;
         };
         workspace.swap_window_in_direction(direction);
+    }
+
+    pub fn toggle_column_collapsed(&mut self) {
+        if self.interactive_move.is_some() {
+            return;
+        }
+        if let Some(workspace) = self.active_workspace_mut() {
+            workspace.toggle_column_collapsed();
+        }
+    }
+
+    pub fn toggle_window_collapsed(&mut self) {
+        if self.interactive_move.is_some() {
+            return;
+        }
+        if let Some(workspace) = self.active_workspace_mut() {
+            workspace.toggle_window_collapsed();
+        }
+    }
+
+    pub fn is_window_collapsed(&self, window: &W::Id) -> bool {
+        self.workspaces()
+            .any(|(_, _, ws)| ws.is_window_collapsed(window))
     }
 
     pub fn toggle_column_tabbed_display(&mut self) {

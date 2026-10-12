@@ -1155,6 +1155,22 @@ impl<W: LayoutElement> Workspace<W> {
         self.scrolling.swap_window_in_direction(direction);
     }
 
+    pub fn is_window_collapsed(&self, window: &W::Id) -> bool {
+        self.scrolling.is_window_collapsed(window)
+    }
+
+    pub fn toggle_window_collapsed(&mut self) {
+        if !self.floating_is_active.get() {
+            self.scrolling.toggle_window_collapsed();
+        }
+    }
+
+    pub fn toggle_column_collapsed(&mut self) {
+        if !self.floating_is_active.get() {
+            self.scrolling.toggle_column_collapsed();
+        }
+    }
+
     pub fn toggle_column_tabbed_display(&mut self) {
         if self.floating_is_active.get() {
             return;
@@ -1864,10 +1880,19 @@ impl<W: LayoutElement> Workspace<W> {
     }
 
     pub fn activate_window(&mut self, window: &W::Id) -> bool {
+        self.activate_window_inner(window, true)
+    }
+
+    /// Activates the window but leaves its column collapsed.
+    pub fn activate_window_without_restoring(&mut self, window: &W::Id) -> bool {
+        self.activate_window_inner(window, false)
+    }
+
+    fn activate_window_inner(&mut self, window: &W::Id, restore: bool) -> bool {
         if self.floating.activate_window(window) {
             self.floating_is_active = FloatingActive::Yes;
             true
-        } else if self.scrolling.activate_window(window) {
+        } else if self.scrolling.activate_window(window, restore) {
             self.floating_is_active = FloatingActive::No;
             true
         } else {
@@ -1879,7 +1904,7 @@ impl<W: LayoutElement> Workspace<W> {
         if self.floating.activate_window_without_raising(window) {
             self.floating_is_active = FloatingActive::Yes;
             true
-        } else if self.scrolling.activate_window(window) {
+        } else if self.scrolling.activate_window(window, false) {
             self.floating_is_active = match self.floating_is_active {
                 FloatingActive::No => FloatingActive::No,
                 FloatingActive::NoButRaised => FloatingActive::NoButRaised,

@@ -95,7 +95,7 @@ impl TouchOverviewGrab {
                 }
 
                 if let Some(window) = self.window.as_ref() {
-                    layout.activate_window(window);
+                    layout.activate_window_without_restoring(window);
                 }
             }
             GestureState::ViewOffset => {

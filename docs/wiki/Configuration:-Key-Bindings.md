@@ -176,6 +176,66 @@ Run `niri msg action` to get a full list of actions along with their short descr
 
 Here are a few actions that benefit from more explanation.
 
+#### `toggle-column-collapsed`
+
+Collapse the focused normal, single-window column into a 32-logical-pixel title
+strip, or restore it. The title is drawn upright, one grapheme per row, with an
+ellipsis when it does not fit. The application keeps its normal window size
+while collapsed.
+
+```kdl
+binds {
+    Mod+M { toggle-column-collapsed; }
+}
+```
+
+The IPC equivalent is `niri msg action toggle-column-collapsed`.
+Column navigation can select the strip; the hidden application does not receive
+keyboard input. Clicking or tapping the strip selects it the same way; invoke the
+action again or double-click the strip to restore it. Explicitly focusing its
+window (for example, from the window picker) also restores the column. Hovering
+over the strip does not restore it.
+
+This initial implementation does nothing for stacked, tabbed, fullscreen, or
+maximized-to-edges columns, or when a floating window is focused. Adding another
+window to a collapsed column restores it first. Switching to tabbed display,
+fullscreen, or maximized-to-edges also restores it. Width and height actions
+(such as `set-column-width`, `maximize-column`, or `fit-right-window` targeting
+the strip) do nothing while the column is collapsed. Moving to a differently
+sized output can still require a resize when restoring. Strip width, font, and
+colors are fixed for now.
+
+#### `toggle-window-collapsed`
+
+Collapse the focused window into a 32-logical-pixel title row within its
+column, or restore it. The other windows in the column take over the freed
+height; the collapsed application keeps its normal window size. The row spans
+the column's width and shows the title on one line, with an ellipsis when it
+does not fit.
+
+```kdl
+binds {
+    Mod+Shift+M { toggle-window-collapsed; }
+}
+```
+
+The IPC equivalent is `niri msg action toggle-window-collapsed`.
+Focusing and clicking the row behave as for a collapsed column: window
+navigation and a single click select it without giving the hidden application
+keyboard input; invoke the action again, double-click the row, or explicitly
+focus the window to restore it.
+
+A column always keeps at least one expanded window, so this does nothing for
+single-window columns (use `toggle-column-collapsed`) or for the last expanded
+window in a column. It also does nothing in tabbed columns, and switching a
+column to tabbed display restores its collapsed windows. If the remaining
+expanded windows all have a fixed height, they fill the column while another
+window is collapsed, and their fixed height comes back on restore. Closing or
+moving the last expanded window restores a collapsed one, and moving a
+collapsed window out of its column restores it. Height actions targeting a
+collapsed window do nothing; column width actions apply to the column and
+reach the collapsed window when it is restored.
+
 #### `move-window-to-column-left`, `move-window-to-column-right`
 
 <sup>Since: next release</sup>

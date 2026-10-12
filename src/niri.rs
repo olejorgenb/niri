@@ -1177,6 +1177,7 @@ impl State {
                 self.niri
                     .layout
                     .focus()
+                    .filter(|win| !self.niri.layout.is_window_collapsed(&win.window))
                     .map(|win| win.toplevel().wl_surface().clone())
                     .map(|surface| KeyboardFocus::Layout {
                         surface: Some(surface),
