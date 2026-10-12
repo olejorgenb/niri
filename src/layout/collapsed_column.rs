@@ -38,8 +38,10 @@ niri_render_elements! {
 
 /// Title strip with a cached texture: vertical for a collapsed column, horizontal for a collapsed
 /// window within a column.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct CollapsedStrip {
+    /// Whether this is a collapsed column's strip, with the title running down it.
+    vertical: bool,
     cache: RefCell<Option<CachedStrip>>,
     bands: RefCell<Vec<SolidColorBuffer>>,
 }
@@ -56,7 +58,25 @@ struct CachedStrip {
 }
 
 impl CollapsedStrip {
-    /// Renders a strip of `size`; titles run vertically when it is taller than wide.
+    /// Strip of a collapsed column.
+    pub fn vertical() -> Self {
+        Self::new(true)
+    }
+
+    /// Row of a collapsed window within its column.
+    pub fn horizontal() -> Self {
+        Self::new(false)
+    }
+
+    fn new(vertical: bool) -> Self {
+        Self {
+            vertical,
+            cache: RefCell::default(),
+            bands: RefCell::default(),
+        }
+    }
+
+    /// Renders a strip of `size`.
     ///
     /// `band_colors` are the labels' colors, one band each at the end of the strip: stacked at the
     /// bottom of a vertical strip, side by side at the right end of a horizontal one.
@@ -72,9 +92,10 @@ impl CollapsedStrip {
         band_colors: &[Color],
         push: &mut dyn FnMut(CollapsedStripRenderElement),
     ) {
-        let rects = band_rects(size, band_colors.len(), scale);
+        let vertical = self.vertical;
+        let rects = band_rects(vertical, size, band_colors.len(), scale);
         let bands_length = rects.first().map_or(0., |first| {
-            if is_vertical(size) {
+            if vertical {
                 size.h - first.loc.y
             } else {
                 size.w - first.loc.x
@@ -106,8 +127,15 @@ impl CollapsedStrip {
                 && cached.focused == focused
                 && cached.bands_length == bands_length
         }) {
-            let Ok(texture) = render_strip(renderer, title, size, scale, focused, bands_length)
-            else {
+            let Ok(texture) = render_strip(
+                renderer,
+                vertical,
+                title,
+                size,
+                scale,
+                focused,
+                bands_length,
+            ) else {
                 *cache = None;
                 return;
             };
@@ -136,19 +164,18 @@ impl CollapsedStrip {
     }
 }
 
-/// Whether the strip is vertical: a collapsed column rather than a collapsed window.
-fn is_vertical(size: Size<f64, Logical>) -> bool {
-    size.h > size.w
-}
-
 /// Areas of `count` bands at the end of a strip of `size`, relative to the strip, in order along
 /// it. Bands shrink to fit a short strip. Boundaries fall on physical pixels.
-fn band_rects(size: Size<f64, Logical>, count: usize, scale: f64) -> Vec<Rectangle<f64, Logical>> {
+fn band_rects(
+    vertical: bool,
+    size: Size<f64, Logical>,
+    count: usize,
+    scale: f64,
+) -> Vec<Rectangle<f64, Logical>> {
     if count == 0 {
         return Vec::new();
     }
 
-    let vertical = is_vertical(size);
     let (length, thickness) = if vertical {
         (size.h, size.w)
     } else {
@@ -196,6 +223,7 @@ fn title_rows(title: &str, capacity: usize) -> Vec<String> {
 
 fn render_strip(
     renderer: &mut GlesRenderer,
+    vertical: bool,
     title: &str,
     size: Size<f64, Logical>,
     scale: f64,
@@ -223,7 +251,7 @@ fn render_strip(
     layout.set_single_paragraph_mode(true);
     cr.set_source_rgb(0.95, 0.95, 0.95);
     // The title starts where it would without bands, and ends before them.
-    if is_vertical(size) {
+    if vertical {
         let room = size.h - TITLE_PADDING * 2. - bands_length;
         let capacity = (room.max(0.) / 20.).floor() as usize;
         for (idx, row) in title_rows(title, capacity).iter().enumerate() {
@@ -267,23 +295,28 @@ mod tests {
     #[test]
     fn bands_sit_at_the_end_of_the_strip() {
         // Collapsed column: horizontal bands stacked at the bottom.
-        let rects = band_rects(Size::from((32., 400.)), 3, 1.);
+        let rects = band_rects(true, Size::from((32., 400.)), 3, 1.);
         let ys: Vec<_> = rects.iter().map(|r| (r.loc.y, r.size.h)).collect();
         assert_eq!(ys, [(380., 6.), (386., 6.), (392., 6.)]);
         assert!(rects.iter().all(|r| r.loc.x == 2. && r.size.w == 28.));
 
         // Collapsed window: vertical bands side by side at the right end.
-        let rects = band_rects(Size::from((300., 32.)), 2, 1.);
+        let rects = band_rects(false, Size::from((300., 32.)), 2, 1.);
         let xs: Vec<_> = rects.iter().map(|r| (r.loc.x, r.size.w)).collect();
         assert_eq!(xs, [(286., 6.), (292., 6.)]);
         assert!(rects.iter().all(|r| r.loc.y == 2. && r.size.h == 28.));
 
-        assert!(band_rects(Size::from((300., 32.)), 0, 1.).is_empty());
+        assert!(band_rects(false, Size::from((300., 32.)), 0, 1.).is_empty());
+
+        // Orientation doesn't follow the shape: a column strip shorter than it is wide still
+        // stacks its bands along its height.
+        let rects = band_rects(true, Size::from((32., 20.)), 1, 1.);
+        assert_eq!((rects[0].loc.x, rects[0].size.w), (2., 28.));
     }
 
     #[test]
     fn bands_shrink_to_fit_a_short_strip() {
-        let rects = band_rects(Size::from((24., 20.)), 4, 1.);
+        let rects = band_rects(false, Size::from((24., 20.)), 4, 1.);
         assert_eq!(rects.first().unwrap().loc.x, 2.);
         assert_eq!(
             rects.last().unwrap().loc.x + rects.last().unwrap().size.w,

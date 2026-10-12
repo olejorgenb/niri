@@ -228,7 +228,7 @@ impl<W: LayoutElement> Tile<W> {
             tab_label_side: None,
             column_labels: BTreeMap::new(),
             is_active: false,
-            collapsed_row: CollapsedStrip::default(),
+            collapsed_row: CollapsedStrip::horizontal(),
             shadow: Shadow::new(shadow_config),
             sizing_mode,
             fullscreen_backdrop: SolidColorBuffer::new((0., 0.), [0., 0., 0., 1.]),

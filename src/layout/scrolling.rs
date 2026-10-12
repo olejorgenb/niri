@@ -4635,7 +4635,7 @@ impl<W: LayoutElement> Column<W> {
             tab_strip: LabelStrips::default(),
             is_active: false,
             collapsed: false,
-            collapsed_strip: CollapsedStrip::default(),
+            collapsed_strip: CollapsedStrip::vertical(),
             move_animation: None,
             view_size,
             working_area,
