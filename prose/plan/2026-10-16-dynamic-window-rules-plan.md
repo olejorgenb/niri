@@ -43,7 +43,7 @@ cargo +nightly fmt --all
 | Rule body | Window-rule KDL, parsed by niri-config. All properties and matchers work. |
 | Precedence | config rule with `match`/`exclude` ▶ dynamic rule ▶ config rule without either ▶ app request / heuristics. |
 | Timing | No snapshot. A dynamic change recomputes rules for all windows, like a config reload. |
-| Tiled placement | Two new properties, `open-column "new"\|"focused"` and `open-side "before"\|"after"`. |
+| Tiled placement | One new property, `open-column "right"\|"left"\|"focused"`. Inside a column, the fork's existing `column-insertion-position "top"\|"bottom"` (default bottom) decides where; it has no effect for a new column. Agreed 2026-10-16; replaces the earlier `open-side`. |
 | One-shot | Included. `--oneshot` removes the rule when the first window it matches is mapped. "Matched" means its matchers match. No timeout. Known v1 race: an already-starting window or a dialog can take a match-less one-shot. |
 | Per-launch rules (pid, activation token) | Not planned for now. |
 | "Focused" in `open-column "focused"` | The column focused when the window *appears* (map), not when the rule was set. Arm, move focus, launch ⇒ the window joins the new focus. Agreed 2026-10-16. |
@@ -60,7 +60,6 @@ cargo +nightly fmt --all
 | Unset of an unknown name | Succeeds (idempotent). Clients unset on startup to clean up after a crash. |
 | No dynamic rules set | The effective rule list is the config list **unchanged**, so behaviour without dynamic rules is byte-for-byte upstream. The reordering in the precedence rule only happens while a dynamic rule exists. |
 | Reordering wart (accepted, agreed 2026-10-16) | A global config rule written *after* a specific one, setting the same property, wins today but loses while any dynamic rule exists. Not expected to matter in practice; a docs note, and revisit if it bites. A proper fix would be specificity by how much of the window's identity a rule names (Notion's class/role/instance lookup in `ioncore.getwinprop`). |
-| `open-side "after"` inside a column | Directly below the focused tile. "At the bottom" is what consume-left gives; below-focused is the useful new thing. |
 | Invalid rule body | Rejected by `validate_action` with the parse error, so `niri msg` prints it and nothing changes. |
 
 ## Interfaces
@@ -222,21 +221,23 @@ existing `open-*` property as a mode.
 M2 is what a bar needs to show the active modes. It can wait until a bar
 wants it.
 
-### M3: tiled placement (`open-column`, `open-side`)
+### M3: tiled placement (`open-column`)
 
-1. **Config**: `open_column: Option<OpenColumn>` (`New`, `Focused`) and
-   `open_side: Option<OpenSide>` (`Before`, `After`) on `WindowRule`
-   (`niri-config/src/window_rule.rs`), with string parsing like other enum
-   properties; resolved fields and merge arms in `ResolvedWindowRules`
-   (`src/window/mod.rs`).
+1. **Config**: `open_column: Option<OpenColumn>` (`Right`, `Left`, `Focused`)
+   on `WindowRule` (`niri-config/src/window_rule.rs`), parsed like
+   `column_insertion_position`; resolved field and merge arm in
+   `ResolvedWindowRules` (`src/window/mod.rs`).
 2. **Layout**: no signature changes. In `Workspace::add_tile`'s `Auto` arm
    (`src/layout/workspace.rs:615`), in the non-floating branch, one call into
    a fork method that reads `tile.window().rules()` (already on
    `LayoutElement`) and picks:
-   - `new` + `before` ⇒ `scrolling.add_tile(Some(active_column_idx), ..)`;
-   - `new` + `after`, or unset ⇒ today's `add_tile(None, ..)`;
-   - `focused` + `after` ⇒ `add_tile_to_column(active, Some(active_tile + 1), ..)`;
-   - `focused` + `before` ⇒ `add_tile_to_column(active, Some(active_tile), ..)`;
+   - `left` ⇒ `scrolling.add_tile(Some(active_column_idx), ..)`;
+   - `right`, or unset ⇒ today's `add_tile(None, ..)`;
+   - `focused` ⇒ `add_tile_to_column(active, idx, ..)`, with `idx` from
+     `rules().column_insertion_position.unwrap_or(Bottom)`: `Some(0)` for
+     top, `None` (append) for bottom. Same resolution as
+     `move-window-to-column-*` (`src/layout/scrolling.rs:2007`), minus the
+     inferred per-tile preference, which a new window doesn't have.
    - empty scrolling space ⇒ today's path.
    `open-maximized` is ignored when joining a column. `NewColumnAt` and
    `NextTo` (dialogs) are untouched. `open-on-workspace` reaches the `Auto`
@@ -245,10 +246,14 @@ wants it.
    Put the fork method where `collapsed_column.rs` puts its `ScrollingSpace`
    helpers, so it can reach the private column state.
 3. **Tests**: layout tests in `src/layout/tests.rs` for each combination and
-   the empty-workspace and floating cases; add the two properties to the test
-   window's rules in the proptest generator so fuzzing covers them; one
-   integration test with a dynamic `open-column "focused"` rule.
-4. **Docs**: the two properties in `Configuration:-Window-Rules.md`.
+   the empty-workspace and floating cases, plus `focused` with
+   `column-insertion-position "top"` (normal and tabbed); add `open_column`
+   to the test window's rules in the proptest generator, next to
+   `column_insertion_position` (`src/layout/tests.rs:410`), so fuzzing covers
+   it; one integration test with a dynamic `open-column "focused"` rule.
+4. **Docs**: `open-column` in `Configuration:-Window-Rules.md`; in the
+   `column-insertion-position` section, replace "does not affect where new
+   windows open" with how it applies to `open-column "focused"`.
 5. **Request doc**: mark
    `prose/request/2026-09-25-open-window-into-focused-column.md` as done by
    this, and drop the niro `ADHOC` column join once the user has tried it.

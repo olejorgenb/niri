@@ -137,7 +137,7 @@ Worst cases when a dynamic rule changes inside the gap:
 | Property | Effect | Severity |
 |---|---|---|
 | `open-floating` | sized for one layer at configure, placed in the other at map; one resize right after opening | cosmetic |
-| `open-column` / `open-side` | position follows the map-time rule; joining a column may mean one resize | cosmetic |
+| `open-column` / `column-insertion-position` | position follows the map-time rule; joining a column may mean one resize | cosmetic |
 | `open-on-workspace` / `open-on-output` | frozen at configure, the change is ignored | none |
 | `open-maximized`, `-to-edges`, `open-fullscreen` | frozen at configure, the change is ignored | none |
 | `open-focused` | read at map, follows the map-time rule | none |
@@ -159,15 +159,28 @@ late floating heuristic.
 
 ## New rule properties: tiled placement
 
-The tiled counterpart of `default-floating-position`, as two fields so they
-merge independently (one rule can set "always on the left" while another sets
-"this app joins the column"):
+The tiled counterpart of `default-floating-position`. One new property decides
+*whether* the window joins a column; the fork's existing
+`column-insertion-position` decides *where* in it:
 
-- `open-column "new" | "focused"`: a new column (today) or into the focused
-  column.
-- `open-side "before" | "after"`: left/right of the focused column for a new
-  column, above/below the focused tile inside a column. `after` with `new` is
-  today's behaviour.
+```kdl
+open-column "right"    // new column right of the focused one (today's behaviour)
+open-column "left"     // new column left of the focused one
+open-column "focused"  // join the focused column
+```
+
+- **Inside a column**, the position comes from `column-insertion-position
+  "top" | "bottom"` (default bottom; top is the first tab in a tabbed column).
+  That property (`73258e33`) so far only steered
+  `move-window-to-column-left/right`; it now also applies to new windows
+  joining a column, and its docs drop "does not affect where new windows
+  open". For a new column, top and bottom are the same, so it has no effect.
+- **One property, not two.** An earlier draft had a separate
+  `open-side "before" | "after"`. With the in-column position coming from
+  `column-insertion-position`, a side only matters for a new column, and
+  joining a column and opening a new one are mutually exclusive.
+- **Not covered:** "directly below the focused tile". It could become a third
+  `column-insertion-position` value later, which would help moves too.
 
 How they compose with the existing rules:
 
@@ -237,6 +250,6 @@ Checked in `~/explore-src/notion` at `ed695634`.
 
 - Exact IPC shape: `Action` variants (bindable, usable from `niri msg
   action`) vs a `Request`; the listing and event.
-- Whether `open-side "after"` in a column means directly below the focused
-  tile or at the bottom (consume-left appends at the bottom).
+- A "below the focused tile" value for `column-insertion-position`, for both
+  moves and new windows.
 - Docs: `docs/wiki` pages for the IPC and the new properties.

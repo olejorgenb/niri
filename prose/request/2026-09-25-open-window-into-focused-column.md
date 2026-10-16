@@ -136,7 +136,8 @@ tabbed columns and a wider-than-column tile.
 ## Superseded design: see dynamic window rules
 
 `prose/idea/2026-10-16-dynamic-window-rules.md` generalizes this request: the
-rule here becomes `open-column "focused"` (with `open-side` for the position),
+rule here becomes `open-column "focused"` (with the fork's
+`column-insertion-position` for top or bottom),
 and runtime modes become window rules set over IPC. The rest of this document
 remains the motivation and the code map.
 
