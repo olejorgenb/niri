@@ -52,8 +52,8 @@ The existing `open-*` rules, for reference: `open-on-output`,
 Named rules, set and unset over IPC:
 
 ```
-niri msg action set-window-rule --name hold-float 'open-floating true'
-niri msg action unset-window-rule --name hold-float
+niri msg action set-window-rule hold-float 'open-floating true'
+niri msg action unset-window-rule hold-float
 ```
 
 - **Named.** Setting a name again replaces the rule, so a client needs no ids

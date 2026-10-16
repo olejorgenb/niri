@@ -54,7 +54,7 @@ cargo +nightly fmt --all
 
 | Question | Proposal |
 |---|---|
-| IPC shape | Two `Action`s, `SetWindowRule { name, rule }` and `UnsetWindowRule { name }`, so `niri msg action …` works and the hold-key daemon sends them over a kept-open socket. Listing is a `Request` (M2). |
+| IPC shape | Two `Action`s, `SetWindowRule { name, rule, oneshot }` and `UnsetWindowRule { name }`, so `niri msg action …` works and the hold-key daemon sends them over a kept-open socket. Listing is a `Request` (M2). |
 | CLI arguments | Positional: `niri msg action set-window-rule hold-float 'open-floating true'`. |
 | Bindable in config | No: `#[knuffel(skip)]`, like the label actions. A bind can `spawn` `niri msg`. Parsing a nested rule out of a bind argument at config load isn't worth it for v1. |
 | Order among dynamic rules | Setting a name moves it to the end, so the most recently set dynamic rule wins among dynamic rules. |
@@ -196,8 +196,9 @@ and `Event::WindowRulesChanged { rules: Vec<DynamicWindowRule> }`.
    - `parent_changed` (`src/handlers/xdg_shell.rs:918`): call
      `self.update_window_rules(&toplevel)` first, as `title_changed` does, so
      the matcher follows a parent set after creation.
-   - Tests: a config rule with `has-parent=true` applies to a child window
-     and not its parent; a match-less one-shot with `has-parent=false` is
+   - Tests (the test client already has `set_parent`, `src/tests/client.rs:368`):
+     a config rule with `has-parent=true` applies to a child window and not
+     its parent; a match-less one-shot with `has-parent=false` is
      not used up by a dialog.
 8. **Docs**: a "Dynamic window rules" section in
    `docs/wiki/Configuration:-Window-Rules.md` (precedence, timing,
@@ -285,11 +286,10 @@ from niri than M1.
 | `src/window/dynamic_rules.rs`, `src/tests/dynamic_window_rules.rs` | new | free |
 | `niri-ipc/src/lib.rs` | two `Action` variants (M1); a request, response, event and type (M2) | low |
 | `niri-config/src/binds.rs` | two variants, two `From` arms | low |
-| `niri-config/src/window_rule.rs` | parse helper (M1); two fields and enums (M3) | low |
+| `niri-config/src/window_rule.rs` | parse helper and `has_parent` on `Match` (M1); `open_column` and its enum (M3) | low |
 | `src/handlers/xdg_shell.rs` | two one-line read-site switches; one call in `parent_changed` | low |
 | `src/handlers/compositor.rs` | one call after `add_window` (one-shot) | low |
 | `src/window/mod.rs` | `window_matches` made `pub(crate)` and a `has-parent` arm (M1); resolved fields and merge arms (M3) | low |
-| `niri-config/src/window_rule.rs` | `has_parent` on `Match` (M1) | low |
 | `src/niri.rs` | two fields and initialisers, two read-site switches, one reload call | low–medium (hot file) |
 | `src/input/mod.rs`, `src/ipc/server.rs` | dispatch and validate arms | low |
 | `niri-ipc/src/state.rs` | new state part (M2) | medium (upstream struct) |
