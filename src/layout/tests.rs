@@ -19,6 +19,7 @@ mod collapsed_window;
 mod fullscreen;
 mod labels;
 mod move_window_to_column;
+mod open_column;
 
 impl<W: LayoutElement> Default for Layout<W> {
     fn default() -> Self {
@@ -411,11 +412,17 @@ prop_compose! {
             Just(niri_config::ColumnInsertionPosition::Top),
             Just(niri_config::ColumnInsertionPosition::Bottom),
         ]),
+        open_column in prop::option::of(prop_oneof![
+            Just(niri_config::OpenColumn::Right),
+            Just(niri_config::OpenColumn::Left),
+            Just(niri_config::OpenColumn::Focused),
+        ]),
     ) -> ResolvedWindowRules {
         ResolvedWindowRules {
             focus_ring,
             border,
             column_insertion_position,
+            open_column,
             ..ResolvedWindowRules::default()
         }
     }

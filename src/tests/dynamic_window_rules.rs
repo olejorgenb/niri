@@ -304,3 +304,31 @@ open-floating true
     assert!(open_window(&mut f, "a"));
     assert_eq!(rule_count(&mut f), 0);
 }
+
+#[test]
+fn open_column_focused_joins_column_focused_at_map() {
+    let mut f = fixture("");
+
+    open_window(&mut f, "a");
+    open_window(&mut f, "b");
+
+    // Set the rule while "b" is focused, then focus "a": the window joins "a".
+    set_oneshot_rule(&mut f, "join", r#"open-column "focused""#);
+    f.niri_state().do_action(Action::FocusColumnLeft, false);
+    open_window(&mut f, "c");
+    assert_eq!(rule_count(&mut f), 0);
+
+    let ws = f.niri().layout.active_workspace().unwrap();
+    let columns: Vec<Vec<u64>> = ws
+        .scrolling()
+        .columns()
+        .map(|col| {
+            col.tiles()
+                .map(|(tile, _)| tile.window().id().get())
+                .collect()
+        })
+        .collect();
+    let [a, b, c] = [columns[0][0], columns[1][0], columns[0][1]];
+    assert_eq!(columns, [vec![a, c], vec![b]]);
+    assert!(a < b && b < c);
+}
