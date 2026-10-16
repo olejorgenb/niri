@@ -6,6 +6,7 @@ mod server;
 
 mod animations;
 mod collapsed_column;
+mod dynamic_window_rules;
 mod floating;
 mod fullscreen;
 mod labels;
