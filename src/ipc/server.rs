@@ -506,6 +506,13 @@ fn validate_action(action: &Action) -> Result<(), String> {
         }
     }
 
+    if let Action::SetWindowRule { name, rule, .. } = action {
+        if name.is_empty() {
+            return Err(String::from("window rule name must not be empty"));
+        }
+        niri_config::window_rule::parse_window_rule_body(rule)?;
+    }
+
     Ok(())
 }
 

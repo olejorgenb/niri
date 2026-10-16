@@ -2478,6 +2478,16 @@ impl State {
             Action::UnsetColumnLabel { id, key } => {
                 self.update_column_labels(id, |labels| labels.remove(&key).is_some());
             }
+            Action::SetWindowRule {
+                name,
+                rule,
+                oneshot,
+            } => {
+                self.niri.set_dynamic_window_rule(name, *rule, oneshot);
+            }
+            Action::UnsetWindowRule(name) => {
+                self.niri.unset_dynamic_window_rule(&name);
+            }
             Action::LoadConfigFile(path) => {
                 if let Some(watcher) = &self.niri.config_file_watcher {
                     watcher.load_config(path);

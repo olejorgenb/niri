@@ -1136,6 +1136,28 @@ pub enum Action {
         #[cfg_attr(feature = "clap", arg(long))]
         key: String,
     },
+    /// Set a dynamic window rule, replacing any dynamic rule with the same name.
+    ///
+    /// Dynamic rules apply on top of config rules without `match` or `exclude`, and below config
+    /// rules with them. They last until unset or until niri exits.
+    SetWindowRule {
+        /// Name of the rule. Setting the same name again replaces the rule.
+        #[cfg_attr(feature = "clap", arg())]
+        name: String,
+        /// Body of the rule, as written inside `window-rule { }` in the config.
+        #[cfg_attr(feature = "clap", arg())]
+        rule: String,
+        /// Remove the rule when the first window it matches is mapped.
+        #[cfg_attr(feature = "clap", arg(long))]
+        #[serde(default)]
+        oneshot: bool,
+    },
+    /// Remove a dynamic window rule. Does nothing if no rule has this name.
+    UnsetWindowRule {
+        /// Name of the rule to remove.
+        #[cfg_attr(feature = "clap", arg())]
+        name: String,
+    },
     /// Reload the config file.
     ///
     /// Can be useful for scripts changing the config file, to avoid waiting the small duration for
