@@ -1,6 +1,7 @@
 # Plan: dynamic window rules
 
-Status: **ready to implement**. Written 2026-10-16 against `3e366c1b`
+Status: **M1 done** on `feat/dynamic-window-rules` (see "M1 as built"
+below); M2 and M3 open. Written 2026-10-16 against `3e366c1b`
 (`piri-v26.04`). Implements `prose/idea/2026-10-16-dynamic-window-rules.md`;
 read that first for the concept and the decisions behind it.
 
@@ -211,6 +212,29 @@ and `Event::WindowRulesChanged { rules: Vec<DynamicWindowRule> }`.
 M1 alone delivers hold-to-float, click-to-arm one-shot placement, and every
 existing `open-*` property as a mode.
 
+#### M1 as built (2026-10-17)
+
+Where the code differs from the interfaces above:
+
+- **One `Niri` field**, `dynamic_window_rules: DynamicWindowRules`
+  (`src/window/dynamic_rules.rs`), holding the dynamic rules and the effective
+  list as a plain `Vec`. Read sites call `.effective()`, which returns
+  `&[WindowRule]`: borrowing one `Niri` field while mutating `layout` or
+  `unmapped_windows` is fine, so no `Rc` was needed.
+- **`window_matches` stays private.** `dynamic_rules` is a child module of
+  `src/window/`, so it can call it.
+- **`has-parent` reads `role.parent`**, not `toplevel().parent()`. The
+  latter takes the surface state lock that `ResolvedWindowRules::compute`
+  already holds, and deadlocks. Same trap for any future matcher: read from
+  the `role` argument.
+- **The config `Action` boxes the rule** (`rule: Box<WindowRule>`); unboxed,
+  clippy's `large_enum_variant` fires (over 1 KB).
+- `parse_window_rule_body` returns `Result<WindowRule, String>` with the
+  miette diagnostic rendered without colour, because the niri crate has no
+  direct `miette` dependency.
+- Tests: `src/tests/dynamic_window_rules.rs` has a `map_window(f, client, app_id, parent)`
+  helper; parent and child must come from the same client.
+
 ### M2: listing and event
 
 1. `Request::WindowRules` / `Response::WindowRules`, and `niri msg
@@ -287,7 +311,7 @@ from niri than M1.
 | `niri-config/src/window_rule.rs` | parse helper and `has_parent` on `Match` (M1); `open_column` and its enum (M3) | low |
 | `src/handlers/xdg_shell.rs` | two one-line read-site switches; one call in `parent_changed` | low |
 | `src/handlers/compositor.rs` | one call after `add_window` (one-shot) | low |
-| `src/window/mod.rs` | `window_matches` made `pub(crate)` and a `has-parent` arm (M1); resolved fields and merge arms (M3) | low |
+| `src/window/mod.rs` | module declaration and a `has-parent` arm (M1); resolved fields and merge arms (M3) | low |
 | `src/niri.rs` | two fields and initialisers, two read-site switches, one reload call | low–medium (hot file) |
 | `src/input/mod.rs`, `src/ipc/server.rs` | dispatch and validate arms | low |
 | `niri-ipc/src/state.rs` | new state part (M2) | medium (upstream struct) |
