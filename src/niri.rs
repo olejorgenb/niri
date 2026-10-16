@@ -182,6 +182,7 @@ use crate::utils::{
     logical_output, make_screenshot_path, output_matches_name, output_size, panel_orientation,
     send_scale_transform, write_png_rgba8, xwayland,
 };
+use crate::window::dynamic_rules::DynamicWindowRules;
 use crate::window::mapped::MappedId;
 use crate::window::{InitialConfigureState, Mapped, ResolvedWindowRules, Unmapped, WindowRef};
 
@@ -221,6 +222,9 @@ pub struct Niri {
 
     /// Whether the at-startup=true window rules are active.
     pub is_at_startup: bool,
+
+    /// Window rules set over IPC, and the effective rule list with them.
+    pub dynamic_window_rules: DynamicWindowRules,
 
     /// Clock for driving animations.
     pub clock: Clock,
@@ -1671,6 +1675,7 @@ impl State {
         }
 
         if window_rules_changed {
+            self.niri.rebuild_effective_window_rules();
             self.niri.recompute_window_rules();
         }
 
@@ -2547,6 +2552,7 @@ impl Niri {
             )
             .unwrap();
 
+        let dynamic_window_rules = DynamicWindowRules::new(&config_.window_rules);
         drop(config_);
         let mut niri = Self {
             config,
@@ -2561,6 +2567,7 @@ impl Niri {
             is_session_instance,
             start_time: Instant::now(),
             is_at_startup: true,
+            dynamic_window_rules,
             clock: animation_clock,
 
             layout,
