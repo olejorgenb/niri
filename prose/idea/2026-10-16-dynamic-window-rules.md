@@ -65,6 +65,26 @@ niri msg action unset-window-rule --name hold-float
 - **Listing and an event**, so a bar can show the active modes. Shape to be
   decided by the plan.
 
+### One-shot rules
+
+`set-window-rule --oneshot name body`: the rule is removed when the first
+window it matches is mapped. This supports "click to arm the next window's
+placement" without holding a key for as long as the app takes to start.
+
+- **Used up at map**, because floating and placement are decided there.
+  Using it up at initial configure would remove it before map reads it.
+- **Matched** means its matchers match the window, even if a specific config
+  rule overrides some of its values for that window.
+- **Known v1 races:** a window that was already starting when the rule was
+  set (a slow browser), or a dialog, can take a match-less one-shot rule. A
+  matcher (`match app-id=…`) narrows it. The later fix is to let the first
+  window that gets its initial configure *after* the rule was set claim it,
+  the same mechanism as the deferred snapshot below.
+- **No timeout.** An armed rule that is never used stays until unset; the
+  listing shows it.
+
+Prior art: Notion's `oneshot = true` winprop (below).
+
 ### Speed
 
 IPC is not the bottleneck. niri's IPC socket keeps a connection open and
@@ -158,6 +178,42 @@ How they compose with the existing rules:
 
 This replaces `open-in-focused-column` from the request doc.
 
+## Prior art: Notion
+
+Checked in `~/explore-src/notion` at `ed695634`.
+
+- **Winprops** are Notion's window rules, matched on class, role and
+  instance. `target = "<region>"` attaches a window to a named frame and
+  `new_group = "<layout>"` creates a group for it (`handle_target_winprops`,
+  `ioncore/manage.c:74`): the precedent for `open-column`.
+- **Runtime rules.** Winprops are added by calling Lua
+  `ioncore.defwinprop{…}`, which any Lua code can do at any time (bindings,
+  notionflux). There is no removal, apart from:
+- **`oneshot = true`.** `ioncore.getwinprop` removes the winprop the first
+  time it matches (`ioncore/ioncore_winprops.lua:58`). Added 2005-08-26
+  (`7d6d4bae`), undocumented, no users in the tree.
+- **Default placement is the focused frame** (`clientwin_do_manage_default`,
+  `manage.c:183`), i.e. Notion's default is `open-column "focused"`.
+  `ioncore.exec_on(reg, cmd)` does *not* place into `reg`; it only picks the
+  X screen and the working directory (`ioncore/exec.c`,
+  `ioncore/ioncore_wd.lua:116`).
+- **Per-launch placement** exists only as a contrib hack
+  (`contrib/scripts/legacy/environment_placement_hook.lua`): launch with
+  `ION_USE_WS=<frame>`, then a manage hook reads `/proc/<_NET_WM_PID>/environ`
+  and attaches the window there. "There are a lot of apps that this will not
+  work with."
+
+## Possible extensions
+
+- **`pid` matcher** (not planned for now). niri knows each client's pid. A launcher spawns the app,
+  then sets a one-shot rule with `match pid=…`. Cheap; fails for apps that
+  fork or reuse a running instance (as Notion's hack does).
+- **Rules bound to an activation token.** niri's `spawn` already creates an
+  xdg-activation token and passes it in `XDG_ACTIVATION_TOKEN`
+  (`src/utils/spawning.rs:153`). `spawn --rule '…' -- cmd` could bind a rule
+  to that launch. More robust than pids, but only for apps that present the
+  token, and the token may arrive after the initial configure.
+
 ## Rejected alternatives
 
 - **One action and flag per mode** (`feat/open-floating-toggle`): doesn't
@@ -168,8 +224,9 @@ This replaces `open-in-focused-column` from the request doc.
   A client cleans up after a crash by unsetting its names at startup.
 - **Dynamic rules always win (merged last).** Breaks per-app needs encoded in
   config. A per-rule `force=true` can be added if ever needed.
-- **One-shot "next window goes here".** Races on which window is next; a
-  persistent rule matches the actual window.
+- **One-shot as the *only* primitive.** Races on which window is next.
+  Kept instead as an option on a named rule (see "One-shot rules"), where a
+  matcher can narrow it.
 - **Freezing all `open-*` decisions at initial configure.** Regresses
   upstream's late title matching and floating heuristic.
 

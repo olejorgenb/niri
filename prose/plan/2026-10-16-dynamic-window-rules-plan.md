@@ -44,6 +44,8 @@ cargo +nightly fmt --all
 | Precedence | config rule with `match`/`exclude` ▶ dynamic rule ▶ config rule without either ▶ app request / heuristics. |
 | Timing | No snapshot. A dynamic change recomputes rules for all windows, like a config reload. |
 | Tiled placement | Two new properties, `open-column "new"\|"focused"` and `open-side "before"\|"after"`. |
+| One-shot | Included. `--oneshot` removes the rule when the first window it matches is mapped. "Matched" means its matchers match. No timeout. Known v1 race: an already-starting window or a dialog can take a match-less one-shot. |
+| Per-launch rules (pid, activation token) | Not planned for now. |
 
 ## Decisions made in this plan *(proposed)*
 
@@ -71,6 +73,10 @@ SetWindowRule {
     /// Body of the rule, as inside a `window-rule { }` config section.
     #[cfg_attr(feature = "clap", arg())]
     rule: String,
+    /// Remove the rule when the first window it matches is mapped.
+    #[cfg_attr(feature = "clap", arg(long))]
+    #[serde(default)]
+    oneshot: bool,
 },
 /// Remove a dynamic window rule. Does nothing if no rule has this name.
 UnsetWindowRule {
@@ -80,12 +86,13 @@ UnsetWindowRule {
 ```
 
 M2 adds `Request::WindowRules` returning `Response::WindowRules(Vec<DynamicWindowRule>)`
-with `DynamicWindowRule { name: String, rule: String }` (the body as given),
+with `DynamicWindowRule { name: String, rule: String, oneshot: bool }` (the
+body as given),
 and `Event::WindowRulesChanged { rules: Vec<DynamicWindowRule> }`.
 
 ### niri-config
 
-- `binds.rs`: `#[knuffel(skip)] SetWindowRule { name: String, rule: WindowRule }`
+- `binds.rs`: `#[knuffel(skip)] SetWindowRule { name: String, rule: WindowRule, oneshot: bool }`
   and `#[knuffel(skip)] UnsetWindowRule(String)`, with `From<niri_ipc::Action>`
   arms. The `From` conversion parses the body and falls back to
   `WindowRule::default()` on error, the same pattern as the label colour:
@@ -101,12 +108,14 @@ and `Event::WindowRulesChanged { rules: Vec<DynamicWindowRule> }`.
 ### Compositor
 
 - `src/niri.rs`, on `Niri` (fork fields, next to other fork fields):
-  - `dynamic_window_rules: Vec<(String, WindowRule)>`
+  - `dynamic_window_rules: Vec<DynamicRule>`, with
+    `DynamicRule { name: String, rule: WindowRule, oneshot: bool }` defined in
+    the new module
   - `effective_window_rules: Rc<[WindowRule]>`, the list the compositor
     resolves against. An `Rc` so call sites can clone it cheaply before
     borrowing `self` mutably.
 - New module `src/window/dynamic_rules.rs` *(fork code lives here)*:
-  - `fn build_effective_rules(config: &[WindowRule], dynamic: &[(String, WindowRule)]) -> Rc<[WindowRule]>`:
+  - `fn build_effective_rules(config: &[WindowRule], dynamic: &[DynamicRule]) -> Rc<[WindowRule]>`:
     if `dynamic` is empty, the config list as is. Otherwise: config rules with
     no `matches` and no `excludes`, then the dynamic rules in order, then the
     remaining config rules, each group in config order.
@@ -123,6 +132,15 @@ and `Event::WindowRulesChanged { rules: Vec<DynamicWindowRule> }`.
   (`src/niri.rs:1553`), call `rebuild_effective_window_rules()` before the
   existing `recompute_window_rules()` (`:1674`). Also build it once in
   `Niri::new`.
+- **One-shot consumption:** `Niri::consume_oneshot_window_rules(&mut self, window: &Mapped)`
+  in the new module removes every one-shot rule whose matchers match the
+  window, then rebuilds and recomputes if anything was removed. Called with
+  one line in the map path of `src/handlers/compositor.rs`, right after
+  `layout.add_window(..)`. Matching needs `window_matches`
+  (`src/window/mod.rs:404`, private): make it `pub(crate)` and copy the ~10
+  lines of match/exclude/`at-startup` logic from
+  `ResolvedWindowRules::compute` into a `rule_matches` helper, labelled as a
+  copy of that loop.
 - `src/input/mod.rs`: two dispatch arms calling the `Niri` methods.
 - `src/ipc/server.rs`: `validate_action` arm that runs
   `parse_window_rule_body` and returns the miette report as a string, plus
@@ -155,12 +173,20 @@ and `Event::WindowRulesChanged { rules: Vec<DynamicWindowRule> }`.
    - a live property (`opacity 0.5`) applies to an already mapped window and
      goes away on unset;
    - config reload keeps the dynamic rules.
-6. **Docs**: a "Dynamic window rules" section in
+6. **One-shot**: the consumption hook and `rule_matches`, with tests:
+   - a match-less one-shot `open-floating true`: the first window floats and
+     the rule is gone; the second window tiles;
+   - a one-shot with `match app-id="x"`: a window with another app-id tiles
+     and leaves the rule armed; the `x` window floats and uses it up;
+   - a one-shot overridden by a specific config rule is still used up.
+   Document that a one-shot rule only makes sense for `open-*` properties:
+   its other properties apply until the window maps, then vanish with it.
+7. **Docs**: a "Dynamic window rules" section in
    `docs/wiki/Configuration:-Window-Rules.md` (precedence, timing,
    hold-key example) and the actions in the IPC docs.
 
-M1 alone delivers hold-to-float and every existing `open-*` property as a
-mode.
+M1 alone delivers hold-to-float, click-to-arm one-shot placement, and every
+existing `open-*` property as a mode.
 
 ### M2: listing and event
 
@@ -227,9 +253,10 @@ from niri than M1.
 | `niri-config/src/binds.rs` | two variants, two `From` arms | low |
 | `niri-config/src/window_rule.rs` | parse helper (M1); two fields and enums (M3) | low |
 | `src/handlers/xdg_shell.rs` | two one-line read-site switches | low |
+| `src/handlers/compositor.rs` | one call after `add_window` (one-shot) | low |
+| `src/window/mod.rs` | `window_matches` made `pub(crate)` (M1); resolved fields and merge arms (M3) | low |
 | `src/niri.rs` | two fields and initialisers, two read-site switches, one reload call | low–medium (hot file) |
 | `src/input/mod.rs`, `src/ipc/server.rs` | dispatch and validate arms | low |
-| `src/window/mod.rs` | resolved fields and merge arms (M3) | low |
 | `niri-ipc/src/state.rs` | new state part (M2) | medium (upstream struct) |
 | `src/layout/workspace.rs` | one call in `add_tile`'s `Auto` arm (M3) | medium (layout is reworked upstream) |
 
@@ -251,4 +278,8 @@ from niri than M1.
 - Whether the hold-key daemon goes in `scripts/` or niro.
 - A per-rule `force=true` to override specific config rules, if ever needed.
 - The configure-time snapshot (idea doc, "Timing"), if the quick-tap resize is
-  annoying in practice.
+  annoying in practice. The same mechanism would let a one-shot rule be
+  claimed by the first window configured after it was set, fixing the
+  one-shot race.
+- Whether windows with a parent (dialogs) should be allowed to use up a
+  match-less one-shot rule.
