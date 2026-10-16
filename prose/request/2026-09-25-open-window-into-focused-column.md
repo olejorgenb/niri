@@ -133,6 +133,13 @@ tabbed columns and a wider-than-column tile.
 - **One-shot IPC "next window goes into column X"**: stateful and still racy
   (which window is "next"?). A rule matches the actual window.
 
+## Superseded design: see dynamic window rules
+
+`prose/idea/2026-10-16-dynamic-window-rules.md` generalizes this request: the
+rule here becomes `open-column "focused"` (with `open-side` for the position),
+and runtime modes become window rules set over IPC. The rest of this document
+remains the motivation and the code map.
+
 ## Related: runtime "open floating" mode
 
 Branch `feat/open-floating-toggle` (`66fc7b8c`, not merged) is the same kind of
