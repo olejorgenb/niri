@@ -141,11 +141,12 @@ Feasibility notes (Smithay `ff5fa7df`, the rev in `Cargo.lock`):
     `DnDGrab` runs until button release and has no "left the targets, go back
     to moving" path, so the window would stay frozen if the cursor leaves the
     bar again. Probably not acceptable.
-  - *Wrapping grab:* a niri grab that keeps driving the interactive move and
-    additionally sends DnD `enter`/`motion`/`leave` to whatever layer surface
-    is under the cursor, using Smithay's `DndFocus` methods directly instead
-    of `DnDGrab`. More code, but the window keeps following the cursor the
-    whole time and the drop can fall back to a normal move end.
+  - *Wrapping grab (chosen, 2026-10-16):* a niri grab that keeps driving the
+    interactive move and additionally sends DnD `enter`/`motion`/`leave` to
+    whatever layer surface is under the cursor, using Smithay's `DndFocus`
+    methods directly instead of `DnDGrab`. More code, but the window keeps
+    following the cursor the whole time and the drop can fall back to a
+    normal move end.
   - *Drag everything:* start the DnD as soon as a window is dragged (only
     for floating windows, or behind a modifier). Simplest, but every window
     drag then shows up as a DnD to all clients under the cursor.
