@@ -465,5 +465,12 @@ fn window_matches(window: WindowRef, role: &XdgToplevelSurfaceRoleAttributes, m:
         }
     }
 
+    if let Some(has_parent) = m.has_parent {
+        // Not toplevel().parent(): the caller holds the surface state lock.
+        if role.parent.is_some() != has_parent {
+            return false;
+        }
+    }
+
     true
 }

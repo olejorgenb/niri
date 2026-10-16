@@ -1,6 +1,8 @@
 use niri_config::window_rule::parse_window_rule_body;
 use niri_config::{Action, Config};
+use smithay::reexports::wayland_protocols::xdg::shell::client::xdg_toplevel::XdgToplevel;
 
+use super::client::ClientId;
 use super::*;
 use crate::layout::LayoutElement as _;
 use crate::window::Mapped;
@@ -34,9 +36,20 @@ fn unset_rule(f: &mut Fixture, name: &str) {
 /// Opens a window and returns whether it opened floating.
 fn open_window(f: &mut Fixture, app_id: &str) -> bool {
     let id = f.add_client();
+    map_window(f, id, app_id, None);
+    is_newest_floating(f)
+}
+
+fn map_window(
+    f: &mut Fixture,
+    id: ClientId,
+    app_id: &str,
+    parent: Option<&XdgToplevel>,
+) -> XdgToplevel {
     let window = f.client(id).create_window();
     let surface = window.surface.clone();
     window.set_app_id(app_id);
+    window.set_parent(parent);
     window.commit();
     f.roundtrip(id);
 
@@ -46,6 +59,10 @@ fn open_window(f: &mut Fixture, app_id: &str) -> bool {
     window.ack_last_and_commit();
     f.double_roundtrip(id);
 
+    f.client(id).window(&surface).xdg_toplevel.clone()
+}
+
+fn is_newest_floating(f: &mut Fixture) -> bool {
     let mapped = newest_window(f).window.clone();
     let layout = &f.niri().layout;
     let ws = layout.active_workspace().unwrap();
@@ -220,5 +237,70 @@ window-rule {
 
     set_oneshot_rule(&mut f, "next", "open-floating true");
     assert!(!open_window(&mut f, "keep-tiled"));
+    assert_eq!(rule_count(&mut f), 0);
+}
+
+#[test]
+fn has_parent_matcher() {
+    let mut f = fixture(
+        r#"
+window-rule {
+    match has-parent=true
+    opacity 0.5
+}
+"#,
+    );
+
+    let id = f.add_client();
+    let parent = map_window(&mut f, id, "a", None);
+    assert_eq!(newest_window(&mut f).rules().opacity, None);
+    map_window(&mut f, id, "a", Some(&parent));
+    assert_eq!(newest_window(&mut f).rules().opacity, Some(0.5));
+}
+
+#[test]
+fn has_parent_matcher_follows_parent_set_after_map() {
+    let mut f = fixture(
+        r#"
+window-rule {
+    match has-parent=true
+    opacity 0.5
+}
+"#,
+    );
+
+    let id = f.add_client();
+    let parent = map_window(&mut f, id, "a", None);
+    let child = map_window(&mut f, id, "a", None);
+    assert_eq!(newest_window(&mut f).rules().opacity, None);
+
+    child.set_parent(Some(&parent));
+    f.double_roundtrip(id);
+    assert_eq!(newest_window(&mut f).rules().opacity, Some(0.5));
+
+    child.set_parent(None);
+    f.double_roundtrip(id);
+    assert_eq!(newest_window(&mut f).rules().opacity, None);
+}
+
+#[test]
+fn oneshot_not_used_up_by_dialog() {
+    let mut f = fixture("");
+
+    let id = f.add_client();
+    let parent = map_window(&mut f, id, "a", None);
+
+    set_oneshot_rule(
+        &mut f,
+        "next",
+        r#"
+match has-parent=false
+open-floating true
+"#,
+    );
+    map_window(&mut f, id, "a", Some(&parent));
+    assert_eq!(rule_count(&mut f), 1);
+
+    assert!(open_window(&mut f, "a"));
     assert_eq!(rule_count(&mut f), 0);
 }

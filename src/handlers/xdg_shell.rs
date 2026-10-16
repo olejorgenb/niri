@@ -916,6 +916,7 @@ impl XdgShellHandler for State {
     }
 
     fn parent_changed(&mut self, toplevel: ToplevelSurface) {
+        self.update_window_rules(&toplevel);
         let Some(parent) = toplevel.parent() else {
             return;
         };
