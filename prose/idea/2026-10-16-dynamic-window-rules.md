@@ -77,7 +77,10 @@ placement" without holding a key for as long as the app takes to start.
   rule overrides some of its values for that window.
 - **Known v1 races:** a window that was already starting when the rule was
   set (a slow browser), or a dialog, can take a match-less one-shot rule. A
-  matcher (`match app-id=…`) narrows it. The later fix is to let the first
+  matcher narrows it: `match app-id=…`, or the new `match has-parent=false`
+  to keep dialogs out. `has-parent` checks for an `xdg_toplevel` parent,
+  which is what niri already treats as a dialog; it isn't called "dialog"
+  because Wayland has no window type. The later fix is to let the first
   window that gets its initial configure *after* the rule was set claim it,
   the same mechanism as the deferred snapshot below.
 - **No timeout.** An armed rule that is never used stays until unset; the

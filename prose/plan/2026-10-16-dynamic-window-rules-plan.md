@@ -46,6 +46,7 @@ cargo +nightly fmt --all
 | Tiled placement | Two new properties, `open-column "new"\|"focused"` and `open-side "before"\|"after"`. |
 | One-shot | Included. `--oneshot` removes the rule when the first window it matches is mapped. "Matched" means its matchers match. No timeout. Known v1 race: an already-starting window or a dialog can take a match-less one-shot. |
 | Per-launch rules (pid, activation token) | Not planned for now. |
+| Dialogs and one-shot rules | Up to the rule. New matcher `has-parent=true\|false` (an `xdg_toplevel` parent, which is what niri already treats as a dialog). Not named "dialog": Wayland has no window type, and niri doesn't implement xdg-dialog-v1. |
 
 ## Decisions made in this plan *(proposed)*
 
@@ -181,7 +182,19 @@ and `Event::WindowRulesChanged { rules: Vec<DynamicWindowRule> }`.
    - a one-shot overridden by a specific config rule is still used up.
    Document that a one-shot rule only makes sense for `open-*` properties:
    its other properties apply until the window maps, then vanish with it.
-7. **Docs**: a "Dynamic window rules" section in
+7. **`has-parent` matcher**: an ordinary matcher, usable in config rules too.
+   - `niri-config/src/window_rule.rs`: `#[knuffel(property)] pub has_parent: Option<bool>`
+     on `Match`, appended after `at_startup` to keep the diff at the end of
+     the struct.
+   - `window_matches` (`src/window/mod.rs`): one arm comparing
+     `window.toplevel().parent().is_some()`, modelled on `is_urgent`.
+   - `parent_changed` (`src/handlers/xdg_shell.rs:918`): call
+     `self.update_window_rules(&toplevel)` first, as `title_changed` does, so
+     the matcher follows a parent set after creation.
+   - Tests: a config rule with `has-parent=true` applies to a child window
+     and not its parent; a match-less one-shot with `has-parent=false` is
+     not used up by a dialog.
+8. **Docs**: a "Dynamic window rules" section in
    `docs/wiki/Configuration:-Window-Rules.md` (precedence, timing,
    hold-key example) and the actions in the IPC docs.
 
@@ -252,9 +265,10 @@ from niri than M1.
 | `niri-ipc/src/lib.rs` | two `Action` variants (M1); a request, response, event and type (M2) | low |
 | `niri-config/src/binds.rs` | two variants, two `From` arms | low |
 | `niri-config/src/window_rule.rs` | parse helper (M1); two fields and enums (M3) | low |
-| `src/handlers/xdg_shell.rs` | two one-line read-site switches | low |
+| `src/handlers/xdg_shell.rs` | two one-line read-site switches; one call in `parent_changed` | low |
 | `src/handlers/compositor.rs` | one call after `add_window` (one-shot) | low |
-| `src/window/mod.rs` | `window_matches` made `pub(crate)` (M1); resolved fields and merge arms (M3) | low |
+| `src/window/mod.rs` | `window_matches` made `pub(crate)` and a `has-parent` arm (M1); resolved fields and merge arms (M3) | low |
+| `niri-config/src/window_rule.rs` | `has_parent` on `Match` (M1) | low |
 | `src/niri.rs` | two fields and initialisers, two read-site switches, one reload call | low–medium (hot file) |
 | `src/input/mod.rs`, `src/ipc/server.rs` | dispatch and validate arms | low |
 | `niri-ipc/src/state.rs` | new state part (M2) | medium (upstream struct) |
@@ -277,9 +291,12 @@ from niri than M1.
 
 - Whether the hold-key daemon goes in `scripts/` or niro.
 - A per-rule `force=true` to override specific config rules, if ever needed.
-- The configure-time snapshot (idea doc, "Timing"), if the quick-tap resize is
-  annoying in practice. The same mechanism would let a one-shot rule be
-  claimed by the first window configured after it was set, fixing the
-  one-shot race.
-- Whether windows with a parent (dialogs) should be allowed to use up a
-  match-less one-shot rule.
+- **Deferred, not v1:** a per-window side table filled at initial configure.
+  It would serve two fixes, built together if either problem shows up in
+  practice:
+  - the configure-time snapshot (idea doc, "Timing"), for the quick-tap
+    resize;
+  - one-shot *claiming*: the first window to get its initial configure after
+    the rule was set claims it, instead of the first matching window to map.
+    That stops a window launched *before* the click (a slow app still
+    rendering) from taking the rule.
