@@ -173,3 +173,97 @@ pub enum RelativeTo {
     Left,
     Right,
 }
+
+#[derive(knuffel::Decode)]
+struct WindowRuleBodyDocument {
+    #[knuffel(children(name = "window-rule"))]
+    rules: Vec<WindowRule>,
+}
+
+/// Parses the body of a window rule, as written inside `window-rule { }` in the config.
+///
+/// Used for dynamic window rules set over IPC. On error, returns the diagnostic rendered as
+/// plain text.
+pub fn parse_window_rule_body(body: &str) -> Result<WindowRule, String> {
+    // Keep the body on the first line so that error line numbers match the body's own.
+    let text = format!("window-rule {{{body}\n}}");
+
+    let doc = knuffel::parse::<WindowRuleBodyDocument>("window-rule", &text).map_err(|err| {
+        let handler =
+            miette::GraphicalReportHandler::new_themed(miette::GraphicalTheme::unicode_nocolor());
+        let mut out = String::new();
+        match handler.render_report(&mut out, &err) {
+            Ok(()) => out.trim_end().to_owned(),
+            Err(_) => err.to_string(),
+        }
+    })?;
+
+    // A body that closes the brace and opens another `window-rule` would yield two rules.
+    let mut rules = doc.rules;
+    if rules.len() != 1 {
+        return Err(String::from("expected the body of exactly one window rule"));
+    }
+    Ok(rules.pop().unwrap())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_window_rule_body_valid() {
+        let rule = parse_window_rule_body("open-floating true").unwrap();
+        assert_eq!(
+            rule,
+            WindowRule {
+                open_floating: Some(true),
+                ..Default::default()
+            }
+        );
+    }
+
+    #[test]
+    fn parse_window_rule_body_matchers() {
+        let rule = parse_window_rule_body(
+            r#"
+            match app-id="^foot$" is-floating=false
+            exclude title="scratch"
+            open-floating true
+            opacity 0.5
+            "#,
+        )
+        .unwrap();
+        assert_eq!(rule.matches.len(), 1);
+        assert_eq!(
+            rule.matches[0].app_id.as_ref().unwrap().0.as_str(),
+            "^foot$"
+        );
+        assert_eq!(rule.matches[0].is_floating, Some(false));
+        assert_eq!(rule.excludes.len(), 1);
+        assert_eq!(rule.open_floating, Some(true));
+        assert_eq!(rule.opacity, Some(0.5));
+    }
+
+    #[test]
+    fn parse_window_rule_body_empty() {
+        assert_eq!(parse_window_rule_body("").unwrap(), WindowRule::default());
+    }
+
+    #[test]
+    fn parse_window_rule_body_unknown_property() {
+        let err = parse_window_rule_body("open-sideways true").unwrap_err();
+        assert!(err.contains("open-sideways"), "{err}");
+    }
+
+    #[test]
+    fn parse_window_rule_body_rejects_other_sections() {
+        let err = parse_window_rule_body("}\nbinds {\nMod+T { spawn \"foot\"; }").unwrap_err();
+        assert!(err.contains("unexpected node `binds`"), "{err}");
+    }
+
+    #[test]
+    fn parse_window_rule_body_rejects_two_rules() {
+        let err = parse_window_rule_body("open-floating true\n}\nwindow-rule {").unwrap_err();
+        assert!(err.contains("exactly one window rule"), "{err}");
+    }
+}
