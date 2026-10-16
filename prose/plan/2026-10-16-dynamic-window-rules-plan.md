@@ -58,6 +58,7 @@ cargo +nightly fmt --all
 | Order among dynamic rules | Setting a name moves it to the end, so the most recently set dynamic rule wins among dynamic rules. |
 | Unset of an unknown name | Succeeds (idempotent). Clients unset on startup to clean up after a crash. |
 | No dynamic rules set | The effective rule list is the config list **unchanged**, so behaviour without dynamic rules is byte-for-byte upstream. The reordering in the precedence rule only happens while a dynamic rule exists. |
+| Reordering wart (accepted, agreed 2026-10-16) | A global config rule written *after* a specific one, setting the same property, wins today but loses while any dynamic rule exists. Not expected to matter in practice; a docs note, and revisit if it bites. A proper fix would be specificity by how much of the window's identity a rule names (Notion's class/role/instance lookup in `ioncore.getwinprop`). |
 | `open-side "after"` inside a column | Directly below the focused tile. "At the bottom" is what consume-left gives; below-focused is the useful new thing. |
 | Invalid rule body | Rejected by `validate_action` with the parse error, so `niri msg` prints it and nothing changes. |
 
@@ -196,7 +197,13 @@ and `Event::WindowRulesChanged { rules: Vec<DynamicWindowRule> }`.
      not used up by a dialog.
 8. **Docs**: a "Dynamic window rules" section in
    `docs/wiki/Configuration:-Window-Rules.md` (precedence, timing,
-   hold-key example) and the actions in the IPC docs.
+   hold-key example) and the actions in the IPC docs. State:
+   - the reordering wart (above);
+   - `open-column "focused"` (M3) means focused when the window *appears*,
+     not when the rule was set;
+   - a rule mixing destination and placement is read at two moments:
+     `open-on-*` at the initial configure, floating and placement at map;
+   - rule names are one shared namespace; use `<client>-<purpose>`.
 
 M1 alone delivers hold-to-float, click-to-arm one-shot placement, and every
 existing `open-*` property as a mode.
