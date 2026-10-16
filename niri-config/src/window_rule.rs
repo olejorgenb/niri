@@ -72,6 +72,8 @@ pub struct WindowRule {
     pub default_column_display: Option<ColumnDisplay>,
     #[knuffel(child, unwrap(argument))]
     pub column_insertion_position: Option<ColumnInsertionPosition>,
+    #[knuffel(child, unwrap(argument))]
+    pub open_column: Option<OpenColumn>,
     #[knuffel(child)]
     pub default_floating_position: Option<FloatingPosition>,
     #[knuffel(child, unwrap(argument))]
@@ -91,6 +93,17 @@ pub struct WindowRule {
 pub enum ColumnInsertionPosition {
     Top,
     Bottom,
+}
+
+/// Where a new tiled window opens, relative to the focused column.
+#[derive(knuffel::DecodeScalar, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenColumn {
+    /// In a new column to the right of the focused column.
+    Right,
+    /// In a new column to the left of the focused column.
+    Left,
+    /// In the focused column, placed by `column-insertion-position`.
+    Focused,
 }
 
 /// Rules for popup surfaces.
@@ -267,5 +280,18 @@ mod tests {
     fn parse_window_rule_body_rejects_two_rules() {
         let err = parse_window_rule_body("open-floating true\n}\nwindow-rule {").unwrap_err();
         assert!(err.contains("exactly one window rule"), "{err}");
+    }
+
+    #[test]
+    fn parse_open_column() {
+        for (text, expected) in [
+            ("right", OpenColumn::Right),
+            ("left", OpenColumn::Left),
+            ("focused", OpenColumn::Focused),
+        ] {
+            let rule = parse_window_rule_body(&format!("open-column \"{text}\"")).unwrap();
+            assert_eq!(rule.open_column, Some(expected));
+        }
+        assert!(parse_window_rule_body("open-column \"middle\"").is_err());
     }
 }

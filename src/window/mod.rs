@@ -4,7 +4,8 @@ use niri_config::utils::MergeWith as _;
 use niri_config::window_rule::{Match, WindowRule};
 use niri_config::{
     BackgroundEffect, BlockOutFrom, BorderRule, ColumnInsertionPosition, CornerRadius,
-    FloatingPosition, Label, PresetSize, ResolvedPopupsRules, ShadowRule, TabIndicatorRule,
+    FloatingPosition, Label, OpenColumn, PresetSize, ResolvedPopupsRules, ShadowRule,
+    TabIndicatorRule,
 };
 use niri_ipc::ColumnDisplay;
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
@@ -53,6 +54,9 @@ pub struct ResolvedWindowRules {
 
     /// Preferred position when moving this window into an adjacent column.
     pub column_insertion_position: Option<ColumnInsertionPosition>,
+
+    /// Where to open this window relative to the focused column, if tiled.
+    pub open_column: Option<OpenColumn>,
 
     /// Default floating position for this window.
     pub default_floating_position: Option<FloatingPosition>,
@@ -235,6 +239,10 @@ impl ResolvedWindowRules {
 
                 if let Some(x) = rule.column_insertion_position {
                     resolved.column_insertion_position = Some(x);
+                }
+
+                if let Some(x) = rule.open_column {
+                    resolved.open_column = Some(x);
                 }
 
                 if let Some(x) = rule.default_floating_position {

@@ -62,8 +62,8 @@ pub use crate::recent_windows::{MruDirection, MruFilter, MruPreviews, MruScope, 
 pub use crate::utils::FloatOrInt;
 use crate::utils::{Flag, MergeWith as _};
 pub use crate::window_rule::{
-    ColumnInsertionPosition, FloatingPosition, PopupsRule, RelativeTo, ResolvedPopupsRules,
-    WindowRule,
+    ColumnInsertionPosition, FloatingPosition, OpenColumn, PopupsRule, RelativeTo,
+    ResolvedPopupsRules, WindowRule,
 };
 pub use crate::workspace::{Workspace, WorkspaceLayoutPart};
 
@@ -1957,6 +1957,7 @@ mod tests {
                         Tabbed,
                     ),
                     column_insertion_position: None,
+                    open_column: None,
                     default_floating_position: Some(
                         FloatingPosition {
                             x: FloatOrInt(
