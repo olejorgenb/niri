@@ -1048,7 +1048,7 @@ impl State {
 
         let config = self.niri.config.borrow();
         let rules = ResolvedWindowRules::compute(
-            &config.window_rules,
+            self.niri.dynamic_window_rules.effective(),
             WindowRef::Unmapped(unmapped),
             self.niri.is_at_startup,
         );
@@ -1380,7 +1380,7 @@ impl State {
 
     pub fn update_window_rules(&mut self, toplevel: &ToplevelSurface) {
         let config = self.niri.config.borrow();
-        let window_rules = &config.window_rules;
+        let window_rules = self.niri.dynamic_window_rules.effective();
 
         if let Some(unmapped) = self.niri.unmapped_windows.get_mut(toplevel.wl_surface()) {
             let new_rules = ResolvedWindowRules::compute(

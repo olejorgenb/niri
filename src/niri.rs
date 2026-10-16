@@ -4104,7 +4104,7 @@ impl Niri {
         let _span = tracy_client::span!("Niri::refresh_window_rules");
 
         let config = self.config.borrow();
-        let window_rules = &config.window_rules;
+        let window_rules = self.dynamic_window_rules.effective();
 
         let mut windows = vec![];
         let mut outputs = HashSet::new();
@@ -6408,7 +6408,7 @@ impl Niri {
         let _span = tracy_client::span!("Niri::recompute_window_rules");
 
         let changed = {
-            let window_rules = &self.config.borrow().window_rules;
+            let window_rules = self.dynamic_window_rules.effective();
 
             for unmapped in self.unmapped_windows.values_mut() {
                 let new_rules = ResolvedWindowRules::compute(
