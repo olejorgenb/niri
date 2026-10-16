@@ -46,6 +46,7 @@ cargo +nightly fmt --all
 | Tiled placement | Two new properties, `open-column "new"\|"focused"` and `open-side "before"\|"after"`. |
 | One-shot | Included. `--oneshot` removes the rule when the first window it matches is mapped. "Matched" means its matchers match. No timeout. Known v1 race: an already-starting window or a dialog can take a match-less one-shot. |
 | Per-launch rules (pid, activation token) | Not planned for now. |
+| "Focused" in `open-column "focused"` | The column focused when the window *appears* (map), not when the rule was set. Arm, move focus, launch ⇒ the window joins the new focus. Agreed 2026-10-16. |
 | Dialogs and one-shot rules | Up to the rule. New matcher `has-parent=true\|false` (an `xdg_toplevel` parent, which is what niri already treats as a dialog). Not named "dialog": Wayland has no window type, and niri doesn't implement xdg-dialog-v1. |
 
 ## Decisions made in this plan *(proposed)*
