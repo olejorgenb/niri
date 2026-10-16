@@ -1,10 +1,8 @@
 # Plan: dynamic window rules
 
-Status: **draft, for review**. Written 2026-10-16 against `3e366c1b`
+Status: **ready to implement**. Written 2026-10-16 against `3e366c1b`
 (`piri-v26.04`). Implements `prose/idea/2026-10-16-dynamic-window-rules.md`;
-read that first for the concept and the decisions behind it. Decisions marked
-*(proposed)* below were made while writing this plan and still need the
-user's agreement.
+read that first for the concept and the decisions behind it.
 
 ## Context for a fresh session
 
@@ -50,9 +48,9 @@ cargo +nightly fmt --all
 | "Focused" in `open-column "focused"` | The column focused when the window *appears* (map), not when the rule was set. Arm, move focus, launch ⇒ the window joins the new focus. Agreed 2026-10-16. |
 | Dialogs and one-shot rules | Up to the rule. New matcher `has-parent=true\|false` (an `xdg_toplevel` parent, which is what niri already treats as a dialog). Not named "dialog": Wayland has no window type, and niri doesn't implement xdg-dialog-v1. |
 
-## Decisions made in this plan *(proposed)*
+## Decisions made in this plan (agreed 2026-10-16)
 
-| Question | Proposal |
+| Question | Decision |
 |---|---|
 | IPC shape | Two `Action`s, `SetWindowRule { name, rule, oneshot }` and `UnsetWindowRule { name }`, so `niri msg action …` works and the hold-key daemon sends them over a kept-open socket. Listing is a `Request` (M2). |
 | CLI arguments | Positional: `niri msg action set-window-rule hold-float 'open-floating true'`. |
