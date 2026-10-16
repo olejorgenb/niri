@@ -171,6 +171,9 @@ and `Event::WindowRulesChanged { rules: Vec<DynamicWindowRule> }`.
      one beside `set_title` in `src/tests/client.rs` if missing);
    - a global config `window-rule { open-floating false; }` loses to the
      dynamic rule;
+   - a placement-only dynamic rule keeps global house style: a global config
+     `geometry-corner-radius` still applies to a window opened under a
+     dynamic `open-floating true` (merging is per property);
    - setting the same name twice replaces; unsetting an unknown name is fine;
    - a live property (`opacity 0.5`) applies to an already mapped window and
      goes away on unset;
