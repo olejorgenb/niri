@@ -1,7 +1,8 @@
 # Plan: dynamic window rules
 
-Status: **M1 done** on `feat/dynamic-window-rules` (see "M1 as built"
-below); M2 and M3 open. Written 2026-10-16 against `3e366c1b`
+Status: **M1 and M3 done** on `feat/dynamic-window-rules` (see "M1 as
+built" and "M3 as built" below), except M3 step 5, which waits for the user
+to try it; M2 open. Written 2026-10-16 against `3e366c1b`
 (`piri-v26.04`). Implements `prose/idea/2026-10-16-dynamic-window-rules.md`;
 read that first for the concept and the decisions behind it.
 
@@ -293,6 +294,31 @@ Not in M3: configuring the first buffer with the joined column's width (the
 request's "nice to have"). Without it, a joining window gets one extra
 configure after mapping.
 
+#### M3 as built (2026-10-17)
+
+Where the code differs from the steps above:
+
+- **The fork method lives in `src/layout/scrolling/open_column.rs`**, a child
+  module of `scrolling` (one `mod open_column;` line in `scrolling.rs`), so it
+  can reach `columns` and `active_column_idx`. `collapsed_column.rs` turned
+  out to hold no `ScrollingSpace` methods; as a sibling module it can't see
+  the private fields.
+- `ScrollingSpace::add_tile_by_open_column(tile, activate, width, is_full_width)`
+  replaces the `add_tile(None, ..)` call in `Workspace::add_tile`'s `Auto`
+  arm: one changed line rather than an added one.
+- **Window-side fallback, too.** The focused column's pending sizing mode
+  covers both fullscreen and maximized-to-edges, as planned. In addition, a
+  window that is itself pending fullscreen or maximized-to-edges
+  (`open-fullscreen`, `open-maximized-to-edges`) opens in a new column:
+  `Column::add_tile_at` clears the column's fullscreen and maximized state, so
+  joining would silently drop the request. `TestWindowParams` can't start a
+  window pending fullscreen, so only the column-side fallback has a layout
+  test.
+- Tests: `src/layout/tests/open_column.rs`, `open_column` in
+  `arbitrary_rules()`, and
+  `open_column_focused_joins_column_focused_at_map` in
+  `src/tests/dynamic_window_rules.rs`.
+
 ### M4: hold-key client (outside niri)
 
 A small daemon that keeps one IPC connection, sends `SetWindowRule` on key
@@ -316,6 +342,8 @@ from niri than M1.
 | `src/input/mod.rs`, `src/ipc/server.rs` | dispatch and validate arms | low |
 | `niri-ipc/src/state.rs` | new state part (M2) | medium (upstream struct) |
 | `src/layout/workspace.rs` | one call in `add_tile`'s `Auto` arm (M3) | medium (layout is reworked upstream) |
+| `src/layout/scrolling.rs` | one `mod open_column;` line (M3) | low |
+| `src/layout/scrolling/open_column.rs`, `src/layout/tests/open_column.rs` | new (M3) | free |
 
 ## Risks
 
