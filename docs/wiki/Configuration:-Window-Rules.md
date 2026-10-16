@@ -37,6 +37,7 @@ window-rule {
     match is-window-cast-target=true
     match is-urgent=true
     match at-startup=true
+    match has-parent=true
 
     // Properties that apply once upon window opening.
     default-column-width { proportion 0.75; }
@@ -342,6 +343,20 @@ This is useful for properties like `open-on-output` which you may want to apply 
 window-rule {
     match at-startup=true
     open-on-output "HDMI-A-1"
+}
+```
+
+#### `has-parent`
+
+Can be `true` or `false`.
+Matches windows that have a parent window.
+These are usually dialogs, which niri already opens floating and next to their parent by default.
+
+```kdl
+// Make dialogs slightly transparent.
+window-rule {
+    match has-parent=true
+    opacity 0.95
 }
 ```
 
@@ -1117,5 +1132,65 @@ window-rule {
     match app-id=r#"^com\.obsproject\.Studio$"#
 
     min-width 876
+}
+```
+
+### Dynamic Window Rules
+
+Window rules can also be set at runtime over IPC, without editing the config:
+
+```sh
+# Open new windows floating until the rule is unset.
+niri msg action set-window-rule hold-float 'open-floating true'
+niri msg action unset-window-rule hold-float
+
+# Open only the next new window (that isn't a dialog) floating.
+niri msg action set-window-rule --oneshot next-float 'match has-parent=false
+open-floating true'
+```
+
+The rule body is what you would write inside `window-rule { }`, with all matchers and properties.
+An invalid body is rejected with the parse error, and nothing changes.
+
+Each dynamic rule has a name.
+Setting a rule with an existing name replaces it, and unsetting a name that isn't set does nothing.
+Names are shared by everything that talks to niri, so prefix them with your tool's name, for example `mytool-float`.
+Dynamic rules last until they are unset or niri exits; config reloads keep them.
+
+Dynamic rules take effect like a config reload: properties that apply continuously, such as `opacity`, change on open windows right away.
+Window opening properties apply to windows that open while the rule is set.
+Note that a window reads them at two moments: `open-on-output`, `open-on-workspace` and the default sizes when niri first configures it, and `open-floating`, `open-focused` and the rest when it appears on screen.
+
+#### Precedence
+
+Dynamic rules go between two kinds of config rules:
+
+1. Config rules without `match` or `exclude`, which apply to all windows.
+2. Dynamic rules, in the order they were set (setting a name again moves it last).
+3. Config rules with `match` or `exclude`.
+
+Later rules win, as in the config.
+So a dynamic rule overrides your global defaults, and your rules for specific windows override the dynamic rule.
+Rules merge property by property, so a dynamic rule that only sets `open-floating` keeps the rest of your global styling.
+
+> [!NOTE]
+> While any dynamic rule is set, global config rules count as coming before all specific config rules.
+> If you wrote a global rule *after* a specific one to override it, the specific rule wins while a dynamic rule is set.
+
+#### One-Shot Rules
+
+With `--oneshot`, the rule removes itself when the first window that its matchers match appears.
+This is meant for opening properties like `open-floating`: other properties apply until that window appears, and then go away with the rule.
+
+The first matching window to appear takes the rule, even if it started opening before you set it.
+Add matchers, like `match has-parent=false` above to skip dialogs, to make sure the right window takes it.
+
+For example, to make the next window float from a key bind:
+
+```kdl
+binds {
+    Mod+Shift+F {
+        spawn "niri" "msg" "action" "set-window-rule" "--oneshot" "next-float" "open-floating true";
+    }
 }
 ```

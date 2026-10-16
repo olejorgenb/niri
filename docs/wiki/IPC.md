@@ -118,6 +118,20 @@ Column labels belong to the column and move with it.
 A window that leaves the column alone (for example, moved to another workspace) takes the column's labels to its new column; a window that leaves a column with other windows in it, or that joins an existing column, doesn't.
 `niri msg windows` and the `column_labels` field of windows in the event stream show the labels of each window's column.
 
+### Dynamic Window Rules
+
+Window rules can be set and unset at runtime by name:
+
+```sh
+niri msg action set-window-rule hold-float 'open-floating true'
+niri msg action unset-window-rule hold-float
+```
+
+A tool that keeps one socket connection open can send these as `{"Action":{"SetWindowRule":{"name":"hold-float","rule":"open-floating true","oneshot":false}}}` and `{"Action":{"UnsetWindowRule":{"name":"hold-float"}}}`.
+Since rules last until unset, a tool should unset its rule names when it starts, in case an earlier run exited without cleaning up.
+
+See [Dynamic Window Rules](./Configuration:-Window-Rules.md#dynamic-window-rules) for how they combine with config rules.
+
 ### Backwards Compatibility
 
 The JSON output *should* remain stable, as in:
