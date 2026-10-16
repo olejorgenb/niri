@@ -49,6 +49,7 @@ window-rule {
     open-fullscreen true
     open-floating true
     open-focused false
+    open-column "focused"
 
     // Properties that apply continuously.
     draw-border-with-background false
@@ -553,6 +554,32 @@ window-rule {
 }
 ```
 
+#### `open-column`
+
+<sup>Since: next release</sup>
+
+Choose where a new tiled window opens, relative to the focused column:
+
+- `"right"`: in a new column to the right of the focused column. This is what happens without the rule.
+- `"left"`: in a new column to the left of the focused column.
+- `"focused"`: in the focused column itself, at the position set by [`column-insertion-position`](#column-insertion-position) (the bottom by default).
+
+```kdl
+// Stack new terminals into the focused column.
+window-rule {
+    match app-id="Alacritty"
+
+    open-column "focused"
+}
+```
+
+The focused column is the one focused when the window appears on screen, not when the rule was set.
+
+With `"focused"`, the window opens in a new column to the right instead if the focused column is fullscreen or maximized to edges, or if the window itself opens fullscreen or maximized to edges.
+A window that joins a column takes that column's width, so `default-column-width` and `open-maximized` have no effect on it.
+
+The rule does not affect floating windows, the first window on a workspace, or dialogs, which open next to their parent.
+
 ### Dynamic Properties
 
 These properties apply continuously to open windows.
@@ -679,7 +706,10 @@ window-rule {
 Without this rule, these actions infer a preference from the window's top/bottom position before moving.
 The preference is retained while the window is alone or in the middle of a column; a window without a preference goes to the bottom.
 The rule overrides this inferred preference and is read each time the action runs, so changes apply to existing windows too.
-It does not continuously reorder windows or affect where new windows open.
+It does not continuously reorder windows.
+
+It also sets where a new window opens with [`open-column "focused"`](#open-column).
+There is no inferred preference for a new window, so without this rule it goes to the bottom.
 
 #### `default-column-display`
 
@@ -1147,6 +1177,10 @@ niri msg action unset-window-rule hold-float
 # Open only the next new window (that isn't a dialog) floating.
 niri msg action set-window-rule --oneshot next-float 'match has-parent=false
 open-floating true'
+
+# Open the next new window in the focused column.
+niri msg action set-window-rule --oneshot next-join 'match has-parent=false
+open-column "focused"'
 ```
 
 The rule body is what you would write inside `window-rule { }`, with all matchers and properties.
