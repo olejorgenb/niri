@@ -6,12 +6,24 @@ use crate::layout::LayoutElement as _;
 use crate::window::Mapped;
 
 fn set_rule(f: &mut Fixture, name: &str, body: &str) {
+    set_rule_with(f, name, body, false);
+}
+
+fn set_oneshot_rule(f: &mut Fixture, name: &str, body: &str) {
+    set_rule_with(f, name, body, true);
+}
+
+fn set_rule_with(f: &mut Fixture, name: &str, body: &str, oneshot: bool) {
     let action = Action::SetWindowRule {
         name: name.to_owned(),
         rule: Box::new(parse_window_rule_body(body).unwrap()),
-        oneshot: false,
+        oneshot,
     };
     f.niri_state().do_action(action, false);
+}
+
+fn rule_count(f: &mut Fixture) -> usize {
+    f.niri().dynamic_window_rules.rules().len()
 }
 
 fn unset_rule(f: &mut Fixture, name: &str) {
@@ -120,7 +132,7 @@ fn same_name_replaces() {
     assert!(!open_window(&mut f, "a"));
     assert_eq!(newest_window(&mut f).rules().opacity, Some(0.5));
 
-    assert_eq!(f.niri().dynamic_window_rules.rules().len(), 1);
+    assert_eq!(rule_count(&mut f), 1);
 }
 
 #[test]
@@ -163,4 +175,50 @@ window-rule {
     assert!(open_window(&mut f, "a"));
     let radius = newest_window(&mut f).rules().geometry_corner_radius;
     assert_eq!(radius, Some(niri_config::CornerRadius::from(12.)));
+}
+
+#[test]
+fn oneshot_without_matchers() {
+    let mut f = fixture("");
+
+    set_oneshot_rule(&mut f, "next", "open-floating true");
+    assert!(open_window(&mut f, "a"));
+    assert_eq!(rule_count(&mut f), 0);
+    assert!(!open_window(&mut f, "a"));
+}
+
+#[test]
+fn oneshot_waits_for_matching_window() {
+    let mut f = fixture("");
+
+    set_oneshot_rule(
+        &mut f,
+        "next",
+        r#"
+match app-id="x"
+open-floating true
+"#,
+    );
+    assert!(!open_window(&mut f, "other"));
+    assert_eq!(rule_count(&mut f), 1);
+
+    assert!(open_window(&mut f, "x"));
+    assert_eq!(rule_count(&mut f), 0);
+    assert!(!open_window(&mut f, "x"));
+}
+
+#[test]
+fn oneshot_overridden_by_config_rule_is_used_up() {
+    let mut f = fixture(
+        r#"
+window-rule {
+    match app-id="keep-tiled"
+    open-floating false
+}
+"#,
+    );
+
+    set_oneshot_rule(&mut f, "next", "open-floating true");
+    assert!(!open_window(&mut f, "keep-tiled"));
+    assert_eq!(rule_count(&mut f), 0);
 }

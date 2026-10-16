@@ -4,9 +4,12 @@
 //! the dynamic rules in the order they were set, then the remaining config rules. Later rules
 //! win, so a dynamic rule overrides global config rules, and specific config rules override it.
 
-use niri_config::window_rule::WindowRule;
+use niri_config::window_rule::{Match, WindowRule};
+use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 
+use super::{window_matches, WindowRef};
 use crate::niri::Niri;
+use crate::utils::with_toplevel_role;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct DynamicRule {
@@ -60,6 +63,31 @@ fn build_effective_rules(config: &[WindowRule], dynamic: &[DynamicRule]) -> Vec<
     global.chain(dynamic).chain(specific).cloned().collect()
 }
 
+/// Whether the rule's matchers match the window.
+///
+/// Copy of the matching in the loop of `ResolvedWindowRules::compute()`.
+fn rule_matches(rule: &WindowRule, window: WindowRef, is_at_startup: bool) -> bool {
+    with_toplevel_role(window.toplevel(), |role| {
+        // Ensure server_pending like in Smithay's with_pending_state().
+        if role.server_pending.is_none() {
+            role.server_pending = Some(role.current_server_state().clone());
+        }
+
+        let matches = |m: &Match| {
+            if let Some(at_startup) = m.at_startup {
+                if at_startup != is_at_startup {
+                    return false;
+                }
+            }
+
+            window_matches(window, role, m)
+        };
+
+        (rule.matches.is_empty() || rule.matches.iter().any(matches))
+            && !rule.excludes.iter().any(matches)
+    })
+}
+
 impl Niri {
     /// Sets a dynamic window rule, replacing the one with the same name.
     ///
@@ -82,6 +110,28 @@ impl Niri {
         let rules = &mut self.dynamic_window_rules.rules;
         let len = rules.len();
         rules.retain(|r| r.name != name);
+        if rules.len() == len {
+            return;
+        }
+
+        self.rebuild_effective_window_rules();
+        self.recompute_window_rules();
+    }
+
+    /// Removes the one-shot rules that match a window that has just been mapped.
+    pub fn consume_oneshot_window_rules(&mut self, surface: &WlSurface) {
+        let rules = &mut self.dynamic_window_rules.rules;
+        if !rules.iter().any(|r| r.oneshot) {
+            return;
+        }
+
+        let Some((mapped, _)) = self.layout.find_window_and_output(surface) else {
+            return;
+        };
+        let window = WindowRef::Mapped(mapped);
+
+        let len = rules.len();
+        rules.retain(|r| !(r.oneshot && rule_matches(&r.rule, window, self.is_at_startup)));
         if rules.len() == len {
             return;
         }
