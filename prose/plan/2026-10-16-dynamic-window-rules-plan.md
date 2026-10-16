@@ -46,6 +46,7 @@ cargo +nightly fmt --all
 | Tiled placement | One new property, `open-column "right"\|"left"\|"focused"`. Inside a column, the fork's existing `column-insertion-position "top"\|"bottom"` (default bottom) decides where; it has no effect for a new column. Agreed 2026-10-16; replaces the earlier `open-side`. |
 | One-shot | Included. `--oneshot` removes the rule when the first window it matches is mapped. "Matched" means its matchers match. No timeout. Known v1 race: an already-starting window or a dialog can take a match-less one-shot. |
 | Per-launch rules (pid, activation token) | Not planned for now. |
+| `open-column "focused"` on a fullscreen column | If the focused column's active tile is fullscreen or maximized-to-edges (pending sizing mode not normal), fall back to a new column. In the spirit of the `Auto` path not stealing focus from a fullscreen window. Agreed 2026-10-16. |
 | "Focused" in `open-column "focused"` | The column focused when the window *appears* (map), not when the rule was set. Arm, move focus, launch ⇒ the window joins the new focus. Agreed 2026-10-16. |
 | Dialogs and one-shot rules | Up to the rule. New matcher `has-parent=true\|false` (an `xdg_toplevel` parent, which is what niri already treats as a dialog). Not named "dialog": Wayland has no window type, and niri doesn't implement xdg-dialog-v1. |
 
@@ -241,7 +242,11 @@ wants it.
      top, `None` (append) for bottom. Same resolution as
      `move-window-to-column-*` (`src/layout/scrolling.rs:2007`), minus the
      inferred per-tile preference, which a new window doesn't have.
-   - empty scrolling space ⇒ today's path.
+   - empty scrolling space ⇒ today's path;
+   - `focused`, but the active tile of the focused column is fullscreen or
+     maximized-to-edges ⇒ today's path (new column). `Workspace` already has
+     `is_active_pending_fullscreen()`; check whether it covers
+     maximized-to-edges too, or check the tile's pending sizing mode.
    `open-maximized` is ignored when joining a column. `NewColumnAt` and
    `NextTo` (dialogs) are untouched. `open-on-workspace` reaches the `Auto`
    arm through `MonitorAddWindowTarget::Workspace { column_idx: None }`
@@ -249,7 +254,7 @@ wants it.
    Put the fork method where `collapsed_column.rs` puts its `ScrollingSpace`
    helpers, so it can reach the private column state.
 3. **Tests**: layout tests in `src/layout/tests.rs` for each combination and
-   the empty-workspace and floating cases, plus `focused` with
+   the empty-workspace, floating and fullscreen-column cases, plus `focused` with
    `column-insertion-position "top"` (normal and tabbed); add `open_column`
    to the test window's rules in the proptest generator, next to
    `column_insertion_position` (`src/layout/tests.rs:410`), so fuzzing covers
