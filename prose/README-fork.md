@@ -32,9 +32,10 @@ upstream PR; see "The inversion" at the end.
 | `th` | `hedning/niri`, another fork. Reference only. |
 | `main` | Mirror of `origin/main`. Never commit here. |
 | `piri-vX.Y` | The integration branch. Sits **directly on the upstream release tag** `vX.Y`. Its first-parent history is: the tag, small fork commits, `--no-ff` merges of feature branches, more small commits. |
-| `feat/*` | One feature each, branched off the integration branch and merged back with `--no-ff` (e.g. `feat/collapse-column`, `feat/labels`). Kept after merging, so fixups can be squashed into them. |
+| feature branches | One feature each, with a plain name (`dynamic-window-rules`; the older `feat/collapse-column` and `feat/labels` predate dropping the prefix). Branched off the integration branch and merged back with `--no-ff`, possibly more than once. Kept after merging, so fixups can be squashed into them. |
+| `<name>.plan` | Prose-only branch holding a plan under review. The feature branch is built on top of it. |
 | `running-version` | Worktree in `git-worktrees/running-version` (excluded via `.git/info/exclude`), pinned to the upstream base tag. |
-| `prose/` | Notes, ideas, plans, requests, this file. Tracked on the integration branch; upstream has no such directory. |
+| `prose/` | Notes, ideas, plans, requests, this file. Tracked on the integration branch; upstream has no such directory. Plans are retired when their feature is done (see "Retiring plans"). |
 | `prose/next-rebase/` | Conflicts already known to be waiting in upstream `main`, written ahead of the next hop. |
 | `AGENT.md`, `CLAUDE.md`, `PROJECT.md` | Fork-only files. Never conflict. |
 
@@ -63,7 +64,7 @@ cargo build && cargo test --all --exclude niri-visual-tests
 ```
 
 `<old-tag>..piri-<old-tag>` is always exactly the fork's own commits.
-`--rebase-merges` keeps the feature merges as merges. Point each `feat/*` branch
+`--rebase-merges` keeps the feature merges as merges. Point each feature branch
 at its rebased tip afterwards (`git branch -f`) if you'll keep working on it.
 
 Read `prose/next-rebase/` first. It lists where upstream `main` already rewrites
@@ -75,14 +76,14 @@ previous resolution") rather than trusting it blindly.
 
 ### Fixups across a merge
 
-A `fixup!` for a commit inside an already-merged `feat/*` branch can't be
+A `fixup!` for a commit inside an already-merged feature branch can't be
 autosquashed on the integration branch without rewriting the merge. Either do it
 as part of the next catch-up (`--rebase-merges --autosquash` handles it), or redo
 it by hand:
 
-1. Commit the fixup on the `feat/*` branch, and autosquash it there.
+1. Commit the fixup on the feature branch, and autosquash it there.
 2. Recreate the merge on the old merge's first parent, reusing its message
-   (`git merge --no-ff -m "$(git show -s --format=%B <old-merge>)" feat/…`).
+   (`git merge --no-ff -m "$(git show -s --format=%B <old-merge>)" <feature-branch>`).
 3. Rebase the rest of the first-parent history on top of it.
 
 Merges that were automatic can be checked first with
@@ -215,6 +216,23 @@ over it. Older backups sit next to it (`niri.rpm-backup` is stock 26.04).
   - New files, new enum variants, appended tests: effectively free.
 - **Small corrections are `--fixup` commits** against the commit they correct,
   so features stay one coherent series to carry through rebases.
+
+## Retiring plans
+
+A plan in `prose/plan/` describes work in progress. It lives on the feature
+branch while the feature is built ("as built" notes included), and is retired
+when the feature is done:
+
+1. Move anything the plan leaves open that is still wanted (deferred
+   milestones, "Open, not blocking") to the idea doc the plan implements, or
+   to a new idea or request. What is dropped is just dropped.
+2. Delete the plan in the last commit on the feature branch,
+   `prose: retire the <feature> plan`, then make the final `--no-ff` merge.
+   The integration branch never carries a finished plan.
+
+A feature merged in stages keeps its plan until its last merge. The plan stays
+in history: `git log --diff-filter=D --stat -- prose/plan/` lists retired
+plans, and `git show <retiring-commit>^:<path>` prints one.
 
 ## Reviewing code here
 
