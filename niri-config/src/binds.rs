@@ -18,6 +18,7 @@ use crate::appearance::Color;
 use crate::label::Label;
 use crate::recent_windows::{MruDirection, MruFilter, MruScope};
 use crate::utils::{expect_only_children, MergeWith};
+use crate::window_rule::{parse_window_rule_body, WindowRule};
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Binds(pub Vec<Bind>);
@@ -408,6 +409,14 @@ pub enum Action {
         key: String,
     },
     #[knuffel(skip)]
+    SetWindowRule {
+        name: String,
+        rule: Box<WindowRule>,
+        oneshot: bool,
+    },
+    #[knuffel(skip)]
+    UnsetWindowRule(String),
+    #[knuffel(skip)]
     LoadConfigFile(#[knuffel(argument)] Option<String>),
     #[knuffel(skip)]
     MruAdvance {
@@ -793,6 +802,17 @@ impl From<niri_ipc::Action> for Action {
                 },
             },
             niri_ipc::Action::UnsetColumnLabel { id, key } => Self::UnsetColumnLabel { id, key },
+            niri_ipc::Action::SetWindowRule {
+                name,
+                rule,
+                oneshot,
+            } => Self::SetWindowRule {
+                name,
+                // validate_action() on the IPC server rejects unparsable rules.
+                rule: Box::new(parse_window_rule_body(&rule).unwrap_or_default()),
+                oneshot,
+            },
+            niri_ipc::Action::UnsetWindowRule { name } => Self::UnsetWindowRule(name),
             niri_ipc::Action::LoadConfigFile { path } => Self::LoadConfigFile(path),
         }
     }

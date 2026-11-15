@@ -626,7 +626,7 @@ impl<W: LayoutElement> Workspace<W> {
                     }
                 } else {
                     self.scrolling
-                        .add_tile(None, tile, activate, width, is_full_width, None);
+                        .add_tile_by_open_column(tile, activate, width, is_full_width);
 
                     if activate {
                         self.floating_is_active = FloatingActive::No;

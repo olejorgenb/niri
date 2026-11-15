@@ -221,6 +221,7 @@ impl CompositorHandler for State {
                         activate,
                     );
                     let output = output.cloned();
+                    self.niri.consume_oneshot_window_rules(surface);
 
                     // The window state cannot contain Fullscreen and Maximized at once. Therefore,
                     // if the window ended up fullscreen, then we only know that it is also

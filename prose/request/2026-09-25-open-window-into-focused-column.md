@@ -133,6 +133,31 @@ tabbed columns and a wider-than-column tile.
 - **One-shot IPC "next window goes into column X"**: stateful and still racy
   (which window is "next"?). A rule matches the actual window.
 
+## Superseded design: see dynamic window rules
+
+`prose/idea/2026-10-16-dynamic-window-rules.md` generalizes this request: the
+rule here becomes `open-column "focused"` (with the fork's
+`column-insertion-position` for top or bottom),
+and runtime modes become window rules set over IPC. The rest of this document
+remains the motivation and the code map.
+
+## Related: runtime "open floating" mode
+
+Branch `feat/open-floating-toggle` (`66fc7b8c`, not merged) is the same kind of
+change: a `toggle-open-floating` action that makes every new window open
+floating until toggled off. It is a `Niri` flag OR-ed into each
+`compute_open_floating` call site, the same decision point as step 1 and 2
+above.
+
+Vanilla niri can already do that without fork code. Put
+`include optional=true "float-all.kdl"` last in the config, with a match-less
+`window-rule { open-floating true; }` in that file, and rename the file to
+toggle it. Since 26.04, a missing optional include is still watched, so the
+config reloads when the file appears. The same trick would give a runtime
+"open in focused column" mode for free once this rule exists. Unlike the
+rejected one-shot IPC, it is a mode, so there is no "which window is next"
+race.
+
 ## piri fork note
 
 Additive: one config field, one resolved field + merge arm, one
