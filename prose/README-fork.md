@@ -132,10 +132,11 @@ same hunks.
 
 ### Building
 
-`CARGO_TARGET_DIR` points outside the checkout (under `/var/fungible/...`), so
-there is no `target/` in the repo. Commands in this doc that say
-`target/release/niri` mean `$CARGO_TARGET_DIR/release/niri`. The Claude Code
-sandbox can't write there; cargo commands run unsandboxed.
+Build output lives outside the checkout, under `/var/fungible/...`
+(`~/bin/externalize`). It sets `CARGO_TARGET_DIR` there and makes `target/` in
+the repo a symlink to the same directory, so `target/release/niri` and
+`$CARGO_TARGET_DIR/release/niri` are the same file. The Claude Code sandbox
+can't write there; cargo commands run unsandboxed.
 
 The build and test commands are in `AGENT.md`. Format with nightly `rustfmt`:
 stable ignores the repo's `rustfmt.toml` options and reports unrelated diffs.
@@ -151,7 +152,7 @@ deliberately skips `niri-session`/`--session`, so the nested compositor leaves
 the host's systemd and D-Bus environment alone. Nested niri uses `Alt` as Mod,
 so it doesn't fight the host's bindings; `Alt+Shift+E` quits it. Most features
 are checked this way before they're installed; the `prose/` plans record what
-was checked. (The script is not committed yet.)
+was checked.
 
 ### Installing
 
@@ -177,10 +178,13 @@ then name the exact fork commit.
 **Binary copy (quick).** For trying a build without packaging it:
 
 ```sh
-cargo build --release
-sudo cp -a /usr/bin/niri /usr/bin/niri.<label>-bak
-sudo install -m0755 "$CARGO_TARGET_DIR"/release/niri /usr/bin/niri
+scripts/install-binary.sh [--label NAME]
 ```
+
+It builds a release binary from the **working tree** (it warns about
+uncommitted changes), backs up `/usr/bin/niri` to `/usr/bin/niri.<NAME>-bak`
+and installs the new one. `NAME` defaults to the version being replaced, from
+`niri --version` (e.g. `v26.04-116-g844d7ed1`). It prints the rollback command.
 
 The spec builds with default features, so this binary is equivalent to the RPM's.
 But `rpm -V niri` flags the file, and any `dnf` reinstall or upgrade of `niri`
