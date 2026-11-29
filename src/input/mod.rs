@@ -2978,6 +2978,19 @@ impl State {
         is_double_click
     }
 
+    /// Send keyboard focus (`wl_keyboard.enter` + `modifiers`) to a window activated by this
+    /// press before the press itself, so that the client sees modifiers held during the click
+    /// (e.g. Ctrl+click on a link in an unfocused terminal). Otherwise focus only moves at the
+    /// end of the event loop cycle, after the button event has gone out.
+    ///
+    /// Skipped under a pointer grab: popup grabs are dismissed by the grab itself, and
+    /// `update_keyboard_focus()` may ungrab the pointer, which must not happen mid-event.
+    fn update_keyboard_focus_before_click(&mut self) {
+        if !self.niri.seat.get_pointer().unwrap().is_grabbed() {
+            self.update_keyboard_focus();
+        }
+    }
+
     fn on_pointer_button<I: InputBackend>(&mut self, event: I::PointerButtonEvent) {
         let pointer = self.niri.seat.get_pointer().unwrap();
 
@@ -3309,6 +3322,7 @@ impl State {
         if ButtonState::Pressed == button_state {
             let layer_under = self.niri.pointer_contents.layer.clone();
             self.niri.focus_layer_surface_if_on_demand(layer_under);
+            self.update_keyboard_focus_before_click();
         }
 
         if button == Some(MouseButton::Left) && self.niri.screenshot_ui.is_open() {
