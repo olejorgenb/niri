@@ -106,6 +106,37 @@ Caveats: tokens expire (`XDG_ACTIVATION_TOKEN_TIMEOUT`, 10 s), and a daemon
 may redeem the token against an *existing* window (a new tab in it). That
 still says "this launch ended up in window W", but must not re-id W.
 
+## Bonus: window lineage ("opened from")
+
+Tokens are also minted by *clients* (`xdg_activation_v1.get_activation_token`),
+and the request can name the surface that asked: smithay's
+`XdgActivationTokenData` carries `surface` ("the surface requesting the
+activation", distinct from the one activated), `app_id`, `client_id`. kitty
+sets it (`xdg_activation_token_v1_set_surface`, `glfw/wl_window.c`). So a
+window that maps with a client-minted token tells us **which window it was
+launched from**.
+
+Cheap to keep in memory:
+
+- In `token_created`: resolve `data.surface` to its mapped window id *then*
+  (the surface may be gone by map time) and store it in the token's
+  `user_data` -- niri already uses that slot (`UrgentOnlyMarker`). The spawn
+  reservation `R` can live in the same slot for niri-minted tokens.
+- At map: read it back, set `opened_from: Option<u64>` on the window.
+- Expose `opened_from` in the IPC `Window`; niro's history daemon persists it
+  from the event stream, so the in-memory part stays one field per window.
+
+Consumer example: quest birth adoption across apps -- a browser window opened
+from a terminal in quest Q's workspace inherits Q, without env or focus
+guessing. Not to be confused with `xdg_toplevel.set_parent` (dialogs), which
+niri already handles.
+
+Gap: a shell child gets no token (kitty strips `XDG_ACTIVATION_TOKEN` from the
+shell env, `kitty/child.py`), so `firefox` typed in a shell has no lineage.
+Closing it: the shell mints a token over piri IPC in `preexec`, naming its
+own window -- which it knows from `NIRI_WINDOW_ID`. Niro focus-on-open §12
+already sketches the mint IPC and the zsh inject.
+
 ## To check
 
 - Does anything assume window ids increase in map order (MRU, window picker,
