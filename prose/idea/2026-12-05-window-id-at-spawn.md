@@ -65,14 +65,46 @@ The terminal passes unknown env vars through, so the shell inherits
   and no pid/cgroup check can tell, since it is the same process. Fixing this
   needs the terminal (e.g. kitty overriding the var for later OS windows).
   Tabs/splits are fine: same niri window.
-- **Single-instance / daemon programs.** The window's client is the daemon,
-  in its own (older) scope, not the new spawn's: falls back to a normal id.
-  Covering these needs the token route: the spawn's activation token is
-  redeemed against the specific new surface (niro `prose/spec/project.md` §5
-  rung 2; niro focus-on-open §12 `RequestActivationToken`).
+- **Single-instance / daemon programs** (client/daemon architecture: the
+  launcher just messages the daemon). Common, and the scope/pid match can't
+  see them: the window's client is the daemon, in its own older scope. See
+  "Daemons: key the reservation by activation token too" below.
 - **Spawns that don't go through niri** (e.g. niro's own `subprocess`
   spawns, shells started by hand). Would need an IPC action: "spawn this for
   me", or "reserve an id for this pid/scope".
+
+## Daemons: key the reservation by activation token too
+
+The one thing that crosses the launcher ▶ daemon hop is the **activation
+token** -- the request lineage survives where the process lineage doesn't.
+niri mints a token at spawn and exports it; a cooperating daemon forwards it
+and redeems it against the specific new surface. niri already has it at map
+time: a token redeemed before mapping is stored on the unmapped window
+(`Unmapped { activation_token_data }`, `src/handlers/compositor.rs`) and read
+when the window maps (it decides `ActivateWindow` there).
+
+So: remember `token ▶ R` as well as `scope ▶ R`. At map, a window whose
+redeemed token has a reservation gets `R`, whoever its client is.
+
+Whether the *content* (a shell) also learns `R` depends on the daemon
+forwarding the launcher's env to what it starts:
+
+- **kitty `--single-instance`: yes.** The launcher sends its whole environ;
+  kitty takes the token from it (`boss.py`, `new_instance`) *and* uses it as
+  the new window's child env (`process_env(data['environ'])`). So the shell
+  gets `NIRI_WINDOW_ID=R`, and the token maps the window to `R`. Works
+  end to end.
+- **Browsers, Zed, Electron**: no shell inside, so env doesn't matter; the
+  token still ties the window to the spawn, so whoever launched it can learn
+  its window over IPC. Depends on the app forwarding the token (Firefox
+  remote, GApplication `activation-token` platform data do; Zed needed
+  `honor-supplied-activation-token`). Not verified per app.
+- **Daemons that forward neither**: no window identity. Fallback: focused
+  window, or nothing.
+
+Caveats: tokens expire (`XDG_ACTIVATION_TOKEN_TIMEOUT`, 10 s), and a daemon
+may redeem the token against an *existing* window (a new tab in it). That
+still says "this launch ended up in window W", but must not re-id W.
 
 ## To check
 
