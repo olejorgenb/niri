@@ -1231,7 +1231,11 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         if !self.columns[self.active_column_idx].contains(window) {
             return;
         }
-        self.activate_prev_column_on_removal = Some(self.view_offset.stationary());
+        // The offset is restored relative to the column to the left, so express the current view
+        // position in its frame. Restoring then keeps the view where it is.
+        let idx = self.active_column_idx;
+        let offset = self.column_x(idx) - self.column_x(idx - 1);
+        self.activate_prev_column_on_removal = Some(self.view_offset.stationary() + offset);
     }
 
     pub fn remove_column_by_idx(

@@ -1863,6 +1863,51 @@ fn close_window_focus_left_activates_previous_column() {
 }
 
 #[test]
+fn close_window_focus_left_keeps_view_when_left_column_visible() {
+    // Two half-width columns side by side, both fully visible, the right one focused.
+    let mut options = Options::default();
+    options.layout.default_column_width = Some(PresetSize::Proportion(0.5));
+
+    let ops = [
+        Op::AddOutput(0),
+        Op::AddWindow {
+            params: TestWindowParams::new(0),
+        },
+        Op::AddWindow {
+            params: TestWindowParams::new(1),
+        },
+        Op::AddWindow {
+            params: TestWindowParams::new(2),
+        },
+        Op::FocusColumnLeft,
+        Op::FocusColumnLeft,
+        Op::FocusColumnRight,
+        Op::CompleteAnimations,
+    ];
+    let view_pos = |layout: &Layout<TestWindow>| {
+        layout
+            .active_workspace()
+            .unwrap()
+            .scrolling()
+            .target_view_pos()
+    };
+
+    let layout = check_ops_with_options(options.clone(), ops.clone());
+    let before = view_pos(&layout);
+
+    let layout = check_ops_with_options(
+        options,
+        ops.into_iter().chain([
+            Op::ActivatePrevColumnOnClose(1),
+            Op::CloseWindow(1),
+            Op::CompleteAnimations,
+        ]),
+    );
+    assert_eq!(layout.focus().map(|w| *w.id()), Some(0));
+    assert_eq!(view_pos(&layout), before);
+}
+
+#[test]
 fn operations_dont_panic() {
     if std::env::var_os("RUN_SLOW_TESTS").is_none() {
         eprintln!("ignoring slow test");
