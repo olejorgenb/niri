@@ -3,9 +3,10 @@
 Request: `prose/request/2026-12-18-context-dependent-binds.md`. Where the two
 differ (repeat, scope of "focused", where the filter lives), this plan wins.
 
-**Status: implemented** in `0847db90` (step 1) and `8d0056a5` (step 2). The
-new tests were written but not yet run, and the manual checks at the end are
-still open. File and line references are from piri `c1a358df`.
+**Status: implemented** as "Add when property to limit key binds to a
+context" (step 1) and "Add column-collapsed and window-collapsed bind
+contexts" (step 2). Tests pass, and it was tried by hand in a nested
+session. File and line references are from piri `c1a358df`.
 
 ## What gets built
 
