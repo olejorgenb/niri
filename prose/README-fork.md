@@ -36,6 +36,7 @@ upstream PR; see "The inversion" at the end.
 | `<name>.plan` | Prose-only branch holding a plan under review. The feature branch is built on top of it. |
 | `running-version` | Worktree in `git-worktrees/running-version` (excluded via `.git/info/exclude`), pinned to the upstream base tag. |
 | `prose/` | Notes, ideas, plans, requests, this file. Tracked on the integration branch; upstream has no such directory. Plans are retired when their feature is done (see "Retiring plans"). |
+| `prose/spec/` | Finished features as built: rules, reasons, what was left out. Written when the plan (and its request or idea, if fully covered) is retired. |
 | `prose/next-rebase/` | Conflicts already known to be waiting in upstream `main`, written ahead of the next hop. |
 | `AGENT.md`, `CLAUDE.md`, `PROJECT.md` | Fork-only files. Never conflict. |
 
