@@ -51,14 +51,15 @@ Read from the code; each one corrects the first draft or the request.
 
 ## Decisions to confirm
 
-- **Key binds only.** A context on a mouse/wheel/scroll trigger is a config
-  error. Follows from finding 5. Lift later if a use shows up.
+- **Key binds only** (confirmed). A context on a mouse/wheel/scroll trigger
+  is a config error. Follows from finding 5. Lift later if a use shows up.
 - **`floating` as the step 1 context.** Exists upstream, trivially derived
   (`floating_is_active`), and makes step 1 testable and upstreamable on its
   own.
-- **Repeat stops when the context ends**, checked per repeat tick. Preferred
-  over defaulting `repeat=false` for context binds (a default that depends on
-  another property is surprising). `repeat=false` still works as usual.
+- **Context binds never repeat** (confirmed). Parsing forces `repeat` to
+  false when `when` is set; an explicit `repeat=true` with `when` is a config
+  error. No change to `start_key_repeat`. Lift later with a per-tick context
+  check if a repeating context bind is ever wanted.
 - **`when="..."` single string enum.** Unchanged placeholder; one context per
   bind.
 - **Precedence**: a matching context bind beats an unconditional bind on the
@@ -74,7 +75,8 @@ Config (`niri-config`):
   `context: Option<BindContext>` on `Bind`. Parse `when` next to `repeat` /
   `cooldown` (`~:954`).
 - Errors: `when` on a non-keysym trigger; `when` together with
-  `allow-when-locked` (never active when locked, per finding 1).
+  `allow-when-locked` (never active when locked, per finding 1); `when`
+  together with `repeat=true`. `when` sets `repeat` to false (finding 2).
 - Duplicate detection (`:886`): key `seen_keys` on (key, context).
 - Include merge (`lib.rs:231`): compare (key, context).
 - Add `context: None` to the `Bind { .. }` literals: 18 in `lib.rs` tests, 6
@@ -93,9 +95,6 @@ Compositor (`src/input/mod.rs`):
   (`:541`), wrapping the `make_binds_iter` result before
   `should_intercept_key`. Other call sites can't match a context bind (key
   triggers only), so they need no change.
-- `start_key_repeat`: for a bind with a context, the timer closure re-checks
-  `bind_contexts()` each tick; if the context no longer holds it clears
-  `bind_repeat_timer` and drops the timer.
 
 Tests:
 
@@ -104,7 +103,8 @@ Tests:
   applies outside and loses inside; release after a context-flipping press is
   suppressed.
 - Config: same key under context + unconditional parses; true duplicate
-  errors; `when` on a wheel trigger errors; include merge keeps both.
+  errors; `when` on a wheel trigger errors; `when` gives `repeat == false`;
+  include merge keeps both.
 - Integration (`src/tests/`): context empty while a layer-shell surface has
   exclusive keyboard focus, and while locked.
 
@@ -140,12 +140,10 @@ Tests:
 - After the restore, the client gets `wl_keyboard.enter` while `Enter` is
   still physically held. Same situation as any bind that moves focus; verify
   by hand that the client doesn't act on it.
-- Removing an already-dropped timer token in `start_key_repeat` / the release
-  path: hence clearing `bind_repeat_timer` in the closure above.
 
 ## Size and risk
 
-Roughly 150-200 lines of non-test code, no layout or rendering changes.
+Roughly 100-150 lines of non-test code, no layout or rendering changes.
 Main risks: getting the focus rule wrong (finding 1) and the mechanical
 `Bind` literal edits conflicting on rebase. Step 1 is generic and can go
 upstream on its own.
