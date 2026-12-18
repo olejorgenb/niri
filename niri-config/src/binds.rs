@@ -41,6 +41,10 @@ pub struct Bind {
 pub enum BindContext {
     /// A floating window is focused.
     Floating,
+    /// The focused column is collapsed into a strip.
+    ColumnCollapsed,
+    /// The focused window is collapsed into a title row within its column.
+    WindowCollapsed,
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]

@@ -2475,6 +2475,20 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         })
     }
 
+    /// Whether the active column is collapsed into a strip.
+    pub fn is_active_column_collapsed(&self) -> bool {
+        self.columns
+            .get(self.active_column_idx)
+            .is_some_and(|col| col.collapsed)
+    }
+
+    /// Whether the active window is collapsed into a title row within its column.
+    pub fn is_active_window_collapsed(&self) -> bool {
+        self.columns
+            .get(self.active_column_idx)
+            .is_some_and(|col| col.is_tile_collapsed(col.active_tile_idx))
+    }
+
     pub fn toggle_window_collapsed(&mut self) {
         let Some(col) = self.columns.get_mut(self.active_column_idx) else {
             return;

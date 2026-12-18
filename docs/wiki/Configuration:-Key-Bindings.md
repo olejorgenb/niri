@@ -149,6 +149,17 @@ binds {
 The available contexts are:
 
 - `floating`: a floating window is focused.
+- `column-collapsed`: the focused column is collapsed into a strip (see [`toggle-column-collapsed`](#toggle-column-collapsed)).
+- `window-collapsed`: the focused window is collapsed into a title row (see [`toggle-window-collapsed`](#toggle-window-collapsed)).
+
+A collapsed window doesn't receive keyboard input, so in the two collapsed contexts you can bind plain keys without taking them from any application:
+
+```kdl
+binds {
+    Return when="column-collapsed" { toggle-column-collapsed; }
+    Return when="window-collapsed" { toggle-window-collapsed; }
+}
+```
 
 When a bind with `when` and a bind without it are set on the same key, the one with `when` takes precedence while its context holds.
 

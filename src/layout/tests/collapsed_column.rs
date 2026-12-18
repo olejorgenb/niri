@@ -347,3 +347,38 @@ fn collapse_and_restore_slide_other_columns() {
     check_ops_on_layout(&mut layout, [Op::CompleteAnimations]);
     assert_ne!(xs(&layout), before);
 }
+
+#[test]
+fn active_column_collapsed_query() {
+    let mut layout = single_column();
+    let ws = |layout: &Layout<TestWindow>| {
+        let ws = layout.active_workspace().unwrap();
+        (
+            ws.is_active_column_collapsed(),
+            ws.is_active_window_collapsed(),
+        )
+    };
+    assert_eq!(ws(&layout), (false, false));
+
+    check_ops_on_layout(&mut layout, [Op::ToggleColumnCollapsed]);
+    assert_eq!(ws(&layout), (true, false));
+
+    check_ops_on_layout(&mut layout, [Op::ToggleColumnCollapsed]);
+    assert_eq!(ws(&layout), (false, false));
+
+    check_ops_on_layout(&mut layout, [Op::ToggleColumnCollapsed]);
+    assert_eq!(ws(&layout), (true, false));
+
+    // A focused floating window isn't in the collapsed column.
+    check_ops_on_layout(
+        &mut layout,
+        [
+            Op::AddWindow {
+                params: TestWindowParams::new(2),
+            },
+            Op::ToggleWindowFloating { id: None },
+        ],
+    );
+    assert!(layout.active_workspace().unwrap().floating_is_active());
+    assert_eq!(ws(&layout), (false, false));
+}

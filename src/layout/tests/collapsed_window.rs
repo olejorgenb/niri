@@ -337,3 +337,29 @@ fn collapse_and_restore_slide_windows_below() {
         assert_ne!(ys(&layout), before);
     }
 }
+
+#[test]
+fn active_window_collapsed_query() {
+    let mut layout = stacked_column();
+    let ws = |layout: &Layout<TestWindow>| {
+        let ws = layout.active_workspace().unwrap();
+        (
+            ws.is_active_column_collapsed(),
+            ws.is_active_window_collapsed(),
+        )
+    };
+    assert_eq!(ws(&layout), (false, false));
+
+    check_ops_on_layout(&mut layout, [Op::ToggleWindowCollapsed]);
+    assert_eq!(ws(&layout), (false, true));
+
+    // The other window in the column is expanded.
+    check_ops_on_layout(&mut layout, [Op::FocusWindowUp]);
+    assert_eq!(ws(&layout), (false, false));
+
+    check_ops_on_layout(
+        &mut layout,
+        [Op::FocusWindowDown, Op::ToggleWindowCollapsed],
+    );
+    assert_eq!(ws(&layout), (false, false));
+}

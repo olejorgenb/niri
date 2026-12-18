@@ -1187,6 +1187,16 @@ impl<W: LayoutElement> Workspace<W> {
         self.scrolling.is_window_collapsed(window)
     }
 
+    /// Whether the focused window is in a column collapsed into a strip.
+    pub fn is_active_column_collapsed(&self) -> bool {
+        !self.floating_is_active.get() && self.scrolling.is_active_column_collapsed()
+    }
+
+    /// Whether the focused window is collapsed into a title row within its column.
+    pub fn is_active_window_collapsed(&self) -> bool {
+        !self.floating_is_active.get() && self.scrolling.is_active_window_collapsed()
+    }
+
     pub fn toggle_window_collapsed(&mut self) {
         if !self.floating_is_active.get() {
             self.scrolling.toggle_window_collapsed();

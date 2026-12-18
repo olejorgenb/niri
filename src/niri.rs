@@ -5930,6 +5930,12 @@ impl Niri {
         if workspace.floating_is_active() {
             rv.push(BindContext::Floating);
         }
+        if workspace.is_active_column_collapsed() {
+            rv.push(BindContext::ColumnCollapsed);
+        }
+        if workspace.is_active_window_collapsed() {
+            rv.push(BindContext::WindowCollapsed);
+        }
 
         rv
     }

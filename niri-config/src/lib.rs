@@ -758,6 +758,24 @@ mod tests {
     }
 
     #[test]
+    fn parse_bind_collapsed_contexts() {
+        let config = do_parse(
+            r#"
+            binds {
+                Return when="column-collapsed" { toggle-column-collapsed; }
+                Return when="window-collapsed" { toggle-window-collapsed; }
+            }
+            "#,
+        );
+        let binds = &config.binds.0;
+        assert_eq!(binds.len(), 2);
+        assert_eq!(binds[0].context, Some(BindContext::ColumnCollapsed));
+        assert_eq!(binds[0].action, Action::ToggleColumnCollapsed);
+        assert_eq!(binds[1].context, Some(BindContext::WindowCollapsed));
+        assert_eq!(binds[1].action, Action::ToggleWindowCollapsed);
+    }
+
+    #[test]
     fn parse_bind_context_errors() {
         #[track_caller]
         fn check(bind: &str, is_ok: bool) {
