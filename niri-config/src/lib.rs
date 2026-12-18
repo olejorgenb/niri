@@ -228,7 +228,12 @@ where
                     let mut config = config.borrow_mut();
                     let binds = &mut config.binds.0;
                     // Remove existing binds matching any new bind.
-                    binds.retain(|bind| !part.0.iter().any(|new| new.key == bind.key));
+                    binds.retain(|bind| {
+                        !part
+                            .0
+                            .iter()
+                            .any(|new| new.key == bind.key && new.context == bind.context)
+                    });
                     // Add all new binds.
                     binds.extend(part.0);
                 }
@@ -722,6 +727,118 @@ mod tests {
                 &Action::CloseWindow(FocusAfterClose::Auto),
             ],
         );
+    }
+
+    #[test]
+    fn parse_bind_context() {
+        let config = do_parse(
+            r#"
+            binds {
+                Mod+F { maximize-column; }
+                Mod+F when="floating" { toggle-window-floating; }
+            }
+            "#,
+        );
+        let binds = &config.binds.0;
+        assert_eq!(binds.len(), 2);
+        assert_eq!(binds[0].context, None);
+        assert!(binds[0].repeat);
+        assert_eq!(binds[1].context, Some(BindContext::Floating));
+        // Binds with a context don't repeat.
+        assert!(!binds[1].repeat);
+
+        // An explicit repeat=false is fine.
+        do_parse(
+            r#"
+            binds {
+                Mod+F when="floating" repeat=false { toggle-window-floating; }
+            }
+            "#,
+        );
+    }
+
+    #[test]
+    fn parse_bind_context_errors() {
+        #[track_caller]
+        fn check(bind: &str, is_ok: bool) {
+            let text = format!("binds {{\n{bind}\n}}");
+            assert_eq!(Config::parse_mem(&text).is_ok(), is_ok, "{bind}");
+        }
+
+        // Make sure that the errors below don't come from something else.
+        check(r#"Mod+F when="floating" { toggle-window-floating; }"#, true);
+        check(r#"Mod+WheelScrollDown { focus-workspace-down; }"#, true);
+        check(r#"Mod+MouseMiddle { close-window; }"#, true);
+        check(
+            r#"Mod+T allow-when-locked=true { spawn "alacritty"; }"#,
+            true,
+        );
+
+        // Unknown context.
+        check(r#"Mod+F when="flying" { toggle-window-floating; }"#, false);
+        // Same key twice in the same context.
+        check(
+            r#"Mod+F when="floating" { toggle-window-floating; }
+               Mod+F when="floating" { maximize-column; }"#,
+            false,
+        );
+        // Only key binds can have a context.
+        check(
+            r#"Mod+WheelScrollDown when="floating" { focus-workspace-down; }"#,
+            false,
+        );
+        check(
+            r#"Mod+MouseMiddle when="floating" { close-window; }"#,
+            false,
+        );
+        check(
+            r#"Mod+F when="floating" repeat=true { toggle-window-floating; }"#,
+            false,
+        );
+        check(
+            r#"Mod+T when="floating" allow-when-locked=true { spawn "alacritty"; }"#,
+            false,
+        );
+    }
+
+    #[test]
+    fn merge_binds_with_context() {
+        let dir = std::env::temp_dir().join(format!(
+            "niri-config-test-merge-binds-with-context-{}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("included.kdl"),
+            r#"
+            binds {
+                Mod+F when="floating" { center-window; }
+            }
+            "#,
+        )
+        .unwrap();
+
+        // The included binds replace binds with the same key and context only.
+        let res = Config::parse(
+            &dir.join("config.kdl"),
+            r#"
+            binds {
+                Mod+F { maximize-column; }
+                Mod+F when="floating" { toggle-window-floating; }
+            }
+
+            include "included.kdl"
+            "#,
+        );
+        fs::remove_dir_all(&dir).unwrap();
+
+        let config = res.config.map_err(miette::Report::new).unwrap();
+        let binds = &config.binds.0;
+        assert_eq!(binds.len(), 2);
+        assert_eq!(binds[0].context, None);
+        assert_eq!(binds[0].action, Action::MaximizeColumn);
+        assert_eq!(binds[1].context, Some(BindContext::Floating));
+        assert_eq!(binds[1].action, Action::CenterWindow);
     }
 
     #[test]
@@ -2084,6 +2201,7 @@ mod tests {
                         cooldown: None,
                         allow_when_locked: false,
                         allow_inhibiting: false,
+                        context: None,
                         hotkey_overlay_title: Some(
                             Some(
                                 "Inhibit",
@@ -2104,6 +2222,7 @@ mod tests {
                         cooldown: None,
                         allow_when_locked: false,
                         allow_inhibiting: false,
+                        context: None,
                         hotkey_overlay_title: None,
                     },
                     Bind {
@@ -2124,6 +2243,7 @@ mod tests {
                         cooldown: None,
                         allow_when_locked: true,
                         allow_inhibiting: true,
+                        context: None,
                         hotkey_overlay_title: None,
                     },
                     Bind {
@@ -2142,6 +2262,7 @@ mod tests {
                         cooldown: None,
                         allow_when_locked: false,
                         allow_inhibiting: true,
+                        context: None,
                         hotkey_overlay_title: Some(
                             None,
                         ),
@@ -2160,6 +2281,7 @@ mod tests {
                         cooldown: None,
                         allow_when_locked: false,
                         allow_inhibiting: true,
+                        context: None,
                         hotkey_overlay_title: None,
                     },
                     Bind {
@@ -2178,6 +2300,7 @@ mod tests {
                         cooldown: None,
                         allow_when_locked: false,
                         allow_inhibiting: true,
+                        context: None,
                         hotkey_overlay_title: None,
                     },
                     Bind {
@@ -2194,6 +2317,7 @@ mod tests {
                         cooldown: None,
                         allow_when_locked: false,
                         allow_inhibiting: true,
+                        context: None,
                         hotkey_overlay_title: None,
                     },
                     Bind {
@@ -2212,6 +2336,7 @@ mod tests {
                         cooldown: None,
                         allow_when_locked: false,
                         allow_inhibiting: true,
+                        context: None,
                         hotkey_overlay_title: None,
                     },
                     Bind {
@@ -2230,6 +2355,7 @@ mod tests {
                         cooldown: None,
                         allow_when_locked: false,
                         allow_inhibiting: true,
+                        context: None,
                         hotkey_overlay_title: None,
                     },
                     Bind {
@@ -2246,6 +2372,7 @@ mod tests {
                         cooldown: None,
                         allow_when_locked: false,
                         allow_inhibiting: true,
+                        context: None,
                         hotkey_overlay_title: None,
                     },
                     Bind {
@@ -2266,6 +2393,7 @@ mod tests {
                         cooldown: None,
                         allow_when_locked: false,
                         allow_inhibiting: true,
+                        context: None,
                         hotkey_overlay_title: None,
                     },
                     Bind {
@@ -2286,6 +2414,7 @@ mod tests {
                         cooldown: None,
                         allow_when_locked: false,
                         allow_inhibiting: true,
+                        context: None,
                         hotkey_overlay_title: None,
                     },
                     Bind {
@@ -2304,6 +2433,7 @@ mod tests {
                         cooldown: None,
                         allow_when_locked: false,
                         allow_inhibiting: false,
+                        context: None,
                         hotkey_overlay_title: None,
                     },
                     Bind {
@@ -2320,6 +2450,7 @@ mod tests {
                         ),
                         allow_when_locked: false,
                         allow_inhibiting: true,
+                        context: None,
                         hotkey_overlay_title: None,
                     },
                     Bind {
@@ -2338,6 +2469,7 @@ mod tests {
                         cooldown: None,
                         allow_when_locked: true,
                         allow_inhibiting: true,
+                        context: None,
                         hotkey_overlay_title: None,
                     },
                 ],
@@ -2462,6 +2594,7 @@ mod tests {
                         cooldown: None,
                         allow_when_locked: false,
                         allow_inhibiting: true,
+                        context: None,
                         hotkey_overlay_title: None,
                     },
                     Bind {
@@ -2484,6 +2617,7 @@ mod tests {
                         cooldown: None,
                         allow_when_locked: false,
                         allow_inhibiting: true,
+                        context: None,
                         hotkey_overlay_title: None,
                     },
                     Bind {
@@ -2508,6 +2642,7 @@ mod tests {
                         cooldown: None,
                         allow_when_locked: false,
                         allow_inhibiting: true,
+                        context: None,
                         hotkey_overlay_title: None,
                     },
                 ],

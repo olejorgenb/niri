@@ -1839,6 +1839,7 @@ fn make_preset_opened_binds() -> Vec<Bind> {
             cooldown: None,
             allow_when_locked: false,
             allow_inhibiting: false,
+            context: None,
             hotkey_overlay_title: None,
         })
     };
@@ -1882,6 +1883,11 @@ fn make_dynamic_opened_binds(config: &Config) -> Vec<Bind> {
     let mut binds: HashMap<Trigger, Vec<Bind>> = HashMap::new();
 
     for bind in &config.binds.0 {
+        // Contexts are about the focused layout window, they never hold while the MRU is open.
+        if bind.context.is_some() {
+            continue;
+        }
+
         let action = match &bind.action {
             Action::FocusColumnRight
             | Action::FocusColumnRightOrFirst

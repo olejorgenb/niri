@@ -15,7 +15,7 @@ use anyhow::{bail, ensure, Context};
 use calloop::futures::Scheduler;
 use niri_config::debug::PreviewRender;
 use niri_config::{
-    Config, FloatOrInt, Key, Modifiers, OutputName, TrackLayout, WarpMouseToFocusMode,
+    BindContext, Config, FloatOrInt, Key, Modifiers, OutputName, TrackLayout, WarpMouseToFocusMode,
     WorkspaceReference, Xkb,
 };
 use smithay::backend::allocator::Fourcc;
@@ -5910,6 +5910,28 @@ impl Niri {
         });
 
         Ok(())
+    }
+
+    /// Returns the bind contexts that currently hold.
+    ///
+    /// Contexts describe the focused layout window, so none hold while something else (a
+    /// layer-shell surface, the lock screen, one of our UIs) has the keyboard focus.
+    pub fn bind_contexts(&self) -> Vec<BindContext> {
+        let mut rv = Vec::new();
+
+        if !matches!(self.keyboard_focus, KeyboardFocus::Layout { .. }) {
+            return rv;
+        }
+
+        let Some(workspace) = self.layout.active_workspace() else {
+            return rv;
+        };
+
+        if workspace.floating_is_active() {
+            rv.push(BindContext::Floating);
+        }
+
+        rv
     }
 
     pub fn is_locked(&self) -> bool {

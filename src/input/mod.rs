@@ -7,7 +7,8 @@ use std::time::Duration;
 use calloop::timer::{TimeoutAction, Timer};
 use input::event::gesture::GestureEventCoordinates as _;
 use niri_config::{
-    Action, Bind, Binds, Config, Key, ModKey, Modifiers, MruDirection, SwitchBinds, Trigger,
+    Action, Bind, BindContext, Binds, Config, Key, ModKey, Modifiers, MruDirection, SwitchBinds,
+    Trigger,
 };
 use niri_ipc::{FocusAfterClose, LayoutSwitchTarget};
 use smithay::backend::input::{
@@ -536,9 +537,11 @@ impl State {
                 }
 
                 let res = {
+                    let contexts = this.niri.bind_contexts();
                     let config = this.niri.config.borrow();
                     let bindings =
                         make_binds_iter(&config, &mut this.niri.window_mru_ui, modifiers);
+                    let bindings = order_by_context(bindings, &contexts);
 
                     should_intercept_key(
                         &mut this.niri.suppressed_keys,
@@ -3433,6 +3436,7 @@ impl State {
                                 cooldown: None,
                                 allow_when_locked: false,
                                 allow_inhibiting: false,
+                                context: None,
                                 hotkey_overlay_title: None,
                             });
                             let bind_right = Some(Bind {
@@ -3445,6 +3449,7 @@ impl State {
                                 cooldown: None,
                                 allow_when_locked: false,
                                 allow_inhibiting: false,
+                                context: None,
                                 hotkey_overlay_title: None,
                             });
                             (bind_left, bind_right)
@@ -3494,6 +3499,7 @@ impl State {
                             cooldown: Some(Duration::from_millis(50)),
                             allow_when_locked: false,
                             allow_inhibiting: false,
+                            context: None,
                             hotkey_overlay_title: None,
                         });
                         let bind_down = Some(Bind {
@@ -3506,6 +3512,7 @@ impl State {
                             cooldown: Some(Duration::from_millis(50)),
                             allow_when_locked: false,
                             allow_inhibiting: false,
+                            context: None,
                             hotkey_overlay_title: None,
                         });
                         (bind_up, bind_down)
@@ -3520,6 +3527,7 @@ impl State {
                             cooldown: Some(Duration::from_millis(50)),
                             allow_when_locked: false,
                             allow_inhibiting: false,
+                            context: None,
                             hotkey_overlay_title: None,
                         });
                         let bind_down = Some(Bind {
@@ -3532,6 +3540,7 @@ impl State {
                             cooldown: Some(Duration::from_millis(50)),
                             allow_when_locked: false,
                             allow_inhibiting: false,
+                            context: None,
                             hotkey_overlay_title: None,
                         });
                         (bind_up, bind_down)
@@ -4689,6 +4698,7 @@ fn should_intercept_key<'a>(
                     // But logically, nothing can inhibit its actions. Only opening it can be
                     // inhibited.
                     allow_inhibiting: false,
+                    context: None,
                     hotkey_overlay_title: None,
                 });
             }
@@ -4755,6 +4765,7 @@ fn find_bind<'a>(
             // It also makes no sense to inhibit the default power key handling.
             // Hardcoded binds must never be inhibited.
             allow_inhibiting: false,
+            context: None,
             hotkey_overlay_title: None,
         });
     }
@@ -4990,6 +5001,7 @@ fn hardcoded_overview_bind(raw: Keysym, mods: ModifiersState) -> Option<Bind> {
         cooldown: None,
         allow_when_locked: false,
         allow_inhibiting: false,
+        context: None,
         hotkey_overlay_title: None,
     })
 }
@@ -5391,6 +5403,21 @@ fn make_binds_iter<'a>(
     general_binds.chain(mru_binds).chain(mru_open_binds)
 }
 
+/// Limits bindings to the ones active in the given contexts.
+///
+/// Binds whose context holds come first, so they take precedence over the binds without a
+/// context. Binds whose context doesn't hold are skipped.
+fn order_by_context<'a>(
+    bindings: impl Iterator<Item = &'a Bind> + Clone,
+    contexts: &'a [BindContext],
+) -> impl Iterator<Item = &'a Bind> + Clone {
+    let with_context = bindings
+        .clone()
+        .filter(|bind| bind.context.is_some_and(|ctx| contexts.contains(&ctx)));
+    let without_context = bindings.filter(|bind| bind.context.is_none());
+    with_context.chain(without_context)
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
@@ -5411,6 +5438,7 @@ mod tests {
             cooldown: None,
             allow_when_locked: false,
             allow_inhibiting: true,
+            context: None,
             hotkey_overlay_title: None,
         }]);
 
@@ -5585,6 +5613,107 @@ mod tests {
     }
 
     #[test]
+    fn bindings_with_context() {
+        let keysym = Keysym::f;
+        let key = Key {
+            trigger: Trigger::Keysym(keysym),
+            modifiers: Modifiers::COMPOSITOR,
+        };
+        let bind = |action: Action, context: Option<BindContext>| Bind {
+            key,
+            action,
+            repeat: context.is_none(),
+            cooldown: None,
+            allow_when_locked: false,
+            allow_inhibiting: true,
+            context,
+            hotkey_overlay_title: None,
+        };
+        let floating_bind = bind(Action::ToggleWindowFloating, Some(BindContext::Floating));
+        let plain_bind = bind(Action::MaximizeColumn, None);
+
+        let screenshot_ui = ScreenshotUi::new(Clock::default(), Default::default());
+        let key_code = Keycode::from(keysym.raw() + 8u32);
+        let mods = ModifiersState {
+            logo: true,
+            ..Default::default()
+        };
+
+        let key_event =
+            |suppr: &mut HashSet<Keycode>, bindings: &[Bind], contexts: &[BindContext], pressed| {
+                should_intercept_key(
+                    suppr,
+                    order_by_context(bindings.iter(), contexts),
+                    ModKey::Super,
+                    key_code,
+                    keysym,
+                    Some(keysym),
+                    pressed,
+                    mods,
+                    &screenshot_ui,
+                    false,
+                    false,
+                )
+            };
+
+        let floating = [BindContext::Floating];
+        let mut suppressed_keys = HashSet::new();
+
+        // Outside of its context, the bind doesn't exist.
+        let bindings = [floating_bind.clone()];
+        let filter = key_event(&mut suppressed_keys, &bindings, &[], true);
+        assert!(matches!(filter, FilterResult::Forward));
+        assert!(suppressed_keys.is_empty());
+        let filter = key_event(&mut suppressed_keys, &bindings, &[], false);
+        assert!(matches!(filter, FilterResult::Forward));
+
+        // In its context, it intercepts.
+        let filter = key_event(&mut suppressed_keys, &bindings, &floating, true);
+        assert!(matches!(
+            filter,
+            FilterResult::Intercept(Some(Bind {
+                action: Action::ToggleWindowFloating,
+                ..
+            }))
+        ));
+        assert!(suppressed_keys.contains(&key_code));
+
+        // The release is suppressed even though the press ended the context.
+        let filter = key_event(&mut suppressed_keys, &bindings, &[], false);
+        assert!(matches!(filter, FilterResult::Intercept(None)));
+        assert!(suppressed_keys.is_empty());
+
+        // A bind whose context holds wins over a bind without context on the same key,
+        // regardless of their order.
+        for bindings in [
+            [plain_bind.clone(), floating_bind.clone()],
+            [floating_bind.clone(), plain_bind.clone()],
+        ] {
+            let filter = key_event(&mut suppressed_keys, &bindings, &floating, true);
+            assert!(matches!(
+                filter,
+                FilterResult::Intercept(Some(Bind {
+                    action: Action::ToggleWindowFloating,
+                    ..
+                }))
+            ));
+            key_event(&mut suppressed_keys, &bindings, &floating, false);
+
+            // Outside of the context, the bind without context applies.
+            let filter = key_event(&mut suppressed_keys, &bindings, &[], true);
+            assert!(matches!(
+                filter,
+                FilterResult::Intercept(Some(Bind {
+                    action: Action::MaximizeColumn,
+                    ..
+                }))
+            ));
+            key_event(&mut suppressed_keys, &bindings, &[], false);
+            assert!(suppressed_keys.is_empty());
+        }
+    }
+
+    #[test]
     fn comp_mod_handling() {
         let bindings = Binds(vec![
             Bind {
@@ -5597,6 +5726,7 @@ mod tests {
                 cooldown: None,
                 allow_when_locked: false,
                 allow_inhibiting: true,
+                context: None,
                 hotkey_overlay_title: None,
             },
             Bind {
@@ -5609,6 +5739,7 @@ mod tests {
                 cooldown: None,
                 allow_when_locked: false,
                 allow_inhibiting: true,
+                context: None,
                 hotkey_overlay_title: None,
             },
             Bind {
@@ -5621,6 +5752,7 @@ mod tests {
                 cooldown: None,
                 allow_when_locked: false,
                 allow_inhibiting: true,
+                context: None,
                 hotkey_overlay_title: None,
             },
             Bind {
@@ -5633,6 +5765,7 @@ mod tests {
                 cooldown: None,
                 allow_when_locked: false,
                 allow_inhibiting: true,
+                context: None,
                 hotkey_overlay_title: None,
             },
             Bind {
@@ -5645,6 +5778,7 @@ mod tests {
                 cooldown: None,
                 allow_when_locked: false,
                 allow_inhibiting: true,
+                context: None,
                 hotkey_overlay_title: None,
             },
         ]);

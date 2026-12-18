@@ -31,7 +31,16 @@ pub struct Bind {
     pub cooldown: Option<Duration>,
     pub allow_when_locked: bool,
     pub allow_inhibiting: bool,
+    /// Context in which this bind is active; `None` means always.
+    pub context: Option<BindContext>,
     pub hotkey_overlay_title: Option<Option<String>>,
+}
+
+/// Focus context that a bind can be limited to with `when="..."`.
+#[derive(knuffel::DecodeScalar, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BindContext {
+    /// A floating window is focused.
+    Floating,
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
@@ -883,7 +892,9 @@ where
     ) -> Result<Self, DecodeError<S>> {
         expect_only_children(node, ctx);
 
-        let mut seen_keys: HashMap<Key, &knuffel::ast::SpannedNode<S>> = HashMap::new();
+        // The same key can be bound once per context, and once without a context.
+        let mut seen_keys: HashMap<(Key, Option<BindContext>), &knuffel::ast::SpannedNode<S>> =
+            HashMap::new();
 
         let mut binds = Vec::new();
 
@@ -893,7 +904,7 @@ where
                     ctx.emit_error(e);
                 }
                 Ok(bind) => {
-                    match seen_keys.entry(bind.key) {
+                    match seen_keys.entry((bind.key, bind.context)) {
                         Entry::Occupied(entry) => {
                             // Even though it's technically incorrect, we use
                             // `DecodeError::Missing` here because it labels the bind with
@@ -952,15 +963,19 @@ where
             .map_err(|e| DecodeError::conversion(&node.node_name, e.wrap_err("invalid keybind")))?;
 
         let mut repeat = true;
+        let mut repeat_node = None;
         let mut cooldown = None;
         let mut allow_when_locked = false;
         let mut allow_when_locked_node = None;
         let mut allow_inhibiting = true;
+        let mut context = None;
+        let mut when_node = None;
         let mut hotkey_overlay_title = None;
         for (name, val) in &node.properties {
             match &***name {
                 "repeat" => {
                     repeat = knuffel::traits::DecodeScalar::decode(val, ctx)?;
+                    repeat_node = Some(name);
                 }
                 "cooldown-ms" => {
                     cooldown = Some(Duration::from_millis(
@@ -973,6 +988,10 @@ where
                 }
                 "allow-inhibiting" => {
                     allow_inhibiting = knuffel::traits::DecodeScalar::decode(val, ctx)?;
+                }
+                "when" => {
+                    context = Some(knuffel::traits::DecodeScalar::decode(val, ctx)?);
+                    when_node = Some(name);
                 }
                 "hotkey-overlay-title" => {
                     hotkey_overlay_title = Some(knuffel::traits::DecodeScalar::decode(val, ctx)?);
@@ -987,6 +1006,37 @@ where
             }
         }
 
+        if let Some(when_node) = when_node {
+            if !matches!(key.trigger, Trigger::Keysym(_)) {
+                ctx.emit_error(DecodeError::unexpected(
+                    when_node,
+                    "property",
+                    "when can only be set on key binds",
+                ));
+            }
+
+            // A context never holds while the session is locked.
+            if let Some(node) = allow_when_locked_node {
+                ctx.emit_error(DecodeError::unexpected(
+                    node,
+                    "property",
+                    "allow-when-locked cannot be set together with when",
+                ));
+            }
+
+            // Key repeat doesn't recheck the context, so binds with a context don't repeat.
+            if repeat {
+                if let Some(node) = repeat_node {
+                    ctx.emit_error(DecodeError::unexpected(
+                        node,
+                        "property",
+                        "binds with when cannot repeat",
+                    ));
+                }
+            }
+            repeat = false;
+        }
+
         let mut children = node.children();
 
         // If the action is invalid but the key is fine, we still want to return something.
@@ -999,6 +1049,7 @@ where
             cooldown: None,
             allow_when_locked: false,
             allow_inhibiting: true,
+            context,
             hotkey_overlay_title: None,
         };
 
@@ -1035,6 +1086,7 @@ where
                         cooldown,
                         allow_when_locked,
                         allow_inhibiting,
+                        context,
                         hotkey_overlay_title,
                     })
                 }

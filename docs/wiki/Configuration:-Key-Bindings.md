@@ -130,6 +130,37 @@ Mouse clicks operate on the window that was focused at the time of the click, no
 
 Note that binding `Mod+MouseLeft` or `Mod+MouseRight` will override the corresponding gesture (moving or resizing the window).
 
+### Binds for a Specific Context
+
+<sup>Since: next release</sup>
+
+A key bind can be limited to a context with the `when` property.
+The bind is then active only while the context holds.
+The rest of the time it doesn't exist: the key goes to the focused window, or to a bind for the same key without `when`.
+
+```kdl
+binds {
+    Mod+F                 { maximize-column; }
+    // Only while a floating window is focused.
+    Mod+F when="floating" { toggle-window-floating; }
+}
+```
+
+The available contexts are:
+
+- `floating`: a floating window is focused.
+
+When a bind with `when` and a bind without it are set on the same key, the one with `when` takes precedence while its context holds.
+
+Contexts describe the focused window, so none of them hold while something else has the keyboard focus: a layer-shell surface like an app launcher, the lock screen, the overview, the screenshot UI.
+
+A few restrictions apply to binds with `when`:
+
+- only key binds can have it, not mouse or scroll binds;
+- they don't repeat when the key is held down;
+- they can't have `allow-when-locked=true`;
+- they aren't shown in the hotkey overlay.
+
 ### Custom Hotkey Overlay Titles
 
 <sup>Since: 25.02</sup>

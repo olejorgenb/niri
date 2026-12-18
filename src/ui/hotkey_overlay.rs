@@ -163,6 +163,11 @@ fn format_bind(binds: &[Bind], action: &Action) -> Option<(Option<Key>, String)>
             continue;
         }
 
+        // A bind with a context only works some of the time, don't present it as the key.
+        if bind.context.is_some() {
+            continue;
+        }
+
         match &bind.hotkey_overlay_title {
             Some(Some(_)) => {
                 bind_with_custom_title.get_or_insert(bind);

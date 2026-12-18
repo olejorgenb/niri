@@ -5,6 +5,7 @@ mod fixture;
 mod server;
 
 mod animations;
+mod bind_contexts;
 mod collapsed_column;
 mod dynamic_window_rules;
 mod floating;
